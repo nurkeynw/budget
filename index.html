@@ -20,7 +20,7 @@
   .grid { display:grid; grid-template-columns:repeat(4,1fr); gap:2px 0; }
   .it { text-align:center; padding:4px 2px; user-select:none; -webkit-user-select:none; touch-action:pan-y; }
   .it .t { font-size:12.5px; color:#555; height:30px; display:flex; align-items:flex-end; justify-content:center; line-height:1.15; }
-  .it .c { width:64px; height:64px; border-radius:50%; margin:5px auto 3px; display:flex; align-items:center; justify-content:center; color:#fff; font-size:17px; font-weight:600; transition:transform .12s, box-shadow .12s; }
+  .it .c { touch-action:none; will-change:transform; width:64px; height:64px; border-radius:50%; margin:5px auto 3px; display:flex; align-items:center; justify-content:center; color:#fff; font-size:17px; font-weight:600; transition:transform .12s, box-shadow .12s; }
   .it .s { font-size:13.5px; font-weight:500; } .it .s2 { font-size:11.5px; color:var(--mute); }
   .inc .c { background:var(--inc);} .inc .s { color:var(--inc);}
   .acc .c { background:var(--acc);} .acc .s { color:#f0a400;}
@@ -29,7 +29,7 @@
   .it.from .c { box-shadow:0 0 0 3px #fff, 0 0 0 6px #666; }
   .it.drop .c { transform:scale(1.18); box-shadow:0 0 0 4px rgba(0,0,0,.15); }
   .it.dragging .c { opacity:.35; }
-  .ghost { position:fixed; width:56px; height:56px; border-radius:50%; pointer-events:none; z-index:30; display:none; align-items:center; justify-content:center; color:#fff; font-weight:600; box-shadow:0 4px 12px rgba(0,0,0,.3); }
+  .ghost { position:fixed; left:0; top:0; will-change:transform; width:56px; height:56px; border-radius:50%; pointer-events:none; z-index:30; display:none; align-items:center; justify-content:center; color:#fff; font-weight:600; box-shadow:0 4px 12px rgba(0,0,0,.3); }
   .tabs { display:flex; justify-content:center; gap:8px; padding:12px; }
   .tabs button { border:0; border-radius:20px; padding:9px 16px; font-size:15px; background:#e8e8e8; }
 
@@ -111,7 +111,7 @@
 </head>
 <body>
 <header>
-  <div><small>Осталось</small><b id="hLeft">—</b></div>
+  <div><small>Баланс</small><b id="hLeft">—</b></div>
   <div><small>Потрачено</small><b id="hSpent">—</b></div>
   <div><small>В день</small><b id="hDay">—</b></div>
 </header>
@@ -243,9 +243,12 @@ const color = it => ({inc:'var(--inc)', acc:'var(--acc)', cat:'var(--exp)', bloc
 function render(st) {
   S = st;
   if (!from || !byId(from)) from = (S.accounts[0] || {}).id;
-  $('hLeft').textContent = S.summary.left == null ? '—' : short(S.summary.left);
+  // Баланс как в CoinKeeper: сумма счетов «в балансе» (Freedom + Kaspi + Halyk), в день = баланс / дни до конца месяца
+  const bal = S.accounts.filter(a => a.inBalance).reduce((a, x) => a + x.sum, 0);
+  const td = new Date(S.today + 'T12:00:00'), daysLeft = new Date(td.getFullYear(), td.getMonth() + 1, 0).getDate() - td.getDate() + 1;
+  $('hLeft').textContent = fmt(Math.round(bal));
   $('hSpent').textContent = short(S.summary.spentMonth);
-  $('hDay').textContent = S.summary.perDay == null ? '—' : fmt(Math.round(S.summary.perDay));
+  $('hDay').textContent = fmt(Math.round(bal / daysLeft));
   // обязательные 01–04: «✓ 198k» когда оплачено, иначе «оплачено / план»
   const oblSum = x => !x.oblig || !x.plan ? short(x.sum) : x.sum >= x.plan - 0.5 ? '✓ ' + short(x.sum) : short(x.sum).replace(' ₸', '') + ' / ' + short(x.plan);
   const circ = (x, k, label, sum, sub, txt) =>
@@ -266,7 +269,7 @@ function render(st) {
 function mark() {
   document.querySelectorAll('.it').forEach(el => el.classList.toggle('from', el.dataset.id === from));
   const f = byId(from);
-  $('hint').textContent = f ? `Перетащи счёт на категорию · долгое нажатие — история` : '';
+  $('hint').textContent = f ? `Перетащи доход на счёт, счёт на категорию · нажми на круг — что внутри` : '';
 }
 function canBeFrom(t) { return t.k === 'inc' || t.k === 'acc' || t.k === 'goal'; }
 function canGo(f, t) {
@@ -279,48 +282,45 @@ function canGo(f, t) {
 
 /* --- перетаскивание (как в CoinKeeper) + тап + долгое нажатие --- */
 function bindDrag(el) {
-  let sx, sy, drag = false, timer = null, moved = false, over = null;
+  let sx, sy, drag = false, moved = false, over = null, rects = null, raf = 0, lx = 0, ly = 0;
   const it = () => byId(el.dataset.id);
+  const g = $('ghost');
+  const hit = () => {
+    raf = 0;
+    g.style.transform = `translate(${lx - 28}px,${ly - 28}px)`;
+    let tgt = null;
+    for (const r of rects) if (lx >= r.l && lx <= r.r && ly >= r.t && ly <= r.b) { tgt = r.el; break; }
+    if (over && over !== tgt) over.classList.remove('drop');
+    over = tgt;
+    if (over) over.classList.add('drop');
+  };
   el.addEventListener('pointerdown', e => {
     sx = e.clientX; sy = e.clientY; drag = false; moved = false; over = null;
-    el.setPointerCapture(e.pointerId);
-    clearTimeout(timer);
-    timer = setTimeout(() => { if (!moved) { timer = 'long'; openHist(it()); } }, 550);
+    if (e.target.closest('.c')) el.setPointerCapture(e.pointerId);
   });
   el.addEventListener('pointermove', e => {
+    if (sx == null) return;
     const dx = e.clientX - sx, dy = e.clientY - sy;
-    if (!moved && Math.hypot(dx, dy) > 8) { moved = true; if (timer !== 'long') clearTimeout(timer); }
-    if (!drag && moved && canBeFrom(it()) && Math.abs(dx) + Math.abs(dy) > 14) {
+    if (!moved && Math.hypot(dx, dy) > 8) moved = true;
+    if (!drag && moved && canBeFrom(it())) {
       drag = true; el.classList.add('dragging');
-      const g = $('ghost'); g.style.display = 'flex'; g.style.background = color(it()); g.innerHTML = el.querySelector('.c').innerHTML;
+      const f = it();
+      rects = [...document.querySelectorAll('.it')].filter(x => canGo(f, byId(x.dataset.id))).map(x => {
+        const r = x.querySelector('.c').getBoundingClientRect();
+        return { el: x, l: r.left - 14, r: r.right + 14, t: r.top - 14, b: r.bottom + 14 };
+      });
+      g.style.background = color(f); g.innerHTML = el.querySelector('.c').innerHTML; g.style.display = 'flex';
     }
-    if (drag) {
-      e.preventDefault();
-      const g = $('ghost'); g.style.left = (e.clientX - 28) + 'px'; g.style.top = (e.clientY - 28) + 'px';
-      g.style.display = 'none';
-      const t = document.elementFromPoint(e.clientX, e.clientY);
-      g.style.display = 'flex';
-      const tgt = t && t.closest('.it');
-      if (over && over !== tgt) over.classList.remove('drop');
-      over = tgt && canGo(it(), byId(tgt.dataset.id)) ? tgt : null;
-      if (over) over.classList.add('drop');
-    }
+    if (drag) { e.preventDefault(); lx = e.clientX; ly = e.clientY; if (!raf) raf = requestAnimationFrame(hit); }
   });
-  const end = () => {
-    if (timer === 'long') { timer = null; return; }
-    clearTimeout(timer);
-    $('ghost').style.display = 'none'; el.classList.remove('dragging');
-    if (drag) { drag = false; if (over) { over.classList.remove('drop'); from = it().id; mark(); openEntry(it(), byId(over.dataset.id)); } return; }
-    if (!moved) tap(it());
-  };
-  el.addEventListener('pointerup', end);
-  el.addEventListener('pointercancel', () => { clearTimeout(timer); timer = null; drag = false; $('ghost').style.display = 'none'; el.classList.remove('dragging'); if (over) over.classList.remove('drop'); });
-}
-function tap(t) {
-  const f = byId(from);
-  if (canGo(f, t) && t.k !== 'acc') return openEntry(f, t);
-  if (canBeFrom(t)) { from = t.id; mark(); return; }
-  toast('Сначала выбери счёт');
+  const stop = () => { if (raf) cancelAnimationFrame(raf); raf = 0; g.style.display = 'none'; el.classList.remove('dragging'); if (over) over.classList.remove('drop'); sx = null; };
+  el.addEventListener('pointerup', () => {
+    const wasDrag = drag, tgt = over, wasMoved = moved;
+    stop(); drag = false;
+    if (wasDrag) { if (tgt) { from = it().id; mark(); openEntry(it(), byId(tgt.dataset.id)); } return; }
+    if (!wasMoved) openHist(it());
+  });
+  el.addEventListener('pointercancel', () => { stop(); drag = false; });
 }
 
 /* --- экран ввода --- */
@@ -377,19 +377,32 @@ function setDate(v) {
   $('calBtn').textContent = tag2 === null ? v.split('-').reverse().join('.') : '📅';
 }
 
+function applyLocal(f, t, amount) {
+  const F = S[{inc:'incomes', acc:'accounts', goal:'goals'}[f.k]].find(x => x.id === f.id);
+  const T = t.k === 'exp' ? S.expected : S[{acc:'accounts', cat:'cats', block:'extra', goal:'goals'}[t.k]].find(x => x.id === t.id);
+  if (F) F.sum += f.k === 'inc' ? amount : -amount;
+  if (T) T.sum += t.k === 'exp' ? -amount : amount;
+  if (t.k === 'cat' && !t.oblig) { S.summary.spentMonth += amount; if (S.summary.left != null) S.summary.left -= amount; }
+  if (t.k === 'cat' && tag) { const P = T.parts || (T.parts = []); const x = P.find(p => p.tag === tag); x ? x.sum += amount : P.push({tag, sum: amount}); P.sort((a, b) => b.sum - a.sum); }
+  const d = date.split('-');
+  S.recent.unshift({ id: 'local', date: d[2] + '.' + d[1] + '.' + d[0], from: f.name, to: t.k === 'cat' ? t.full : t.name, amount, tag, comment, kind: f.k === 'inc' ? 'доход' : t.k === 'cat' ? 'расход' : '' });
+}
+let pending = 0;
 function save() {
   const t = byId(to), f = byId(from);
   const amount = calc(expr);
   if (!(amount > 0)) { $('err').textContent = 'Введи сумму'; return; }
   if (['cat', 'block', 'exp'].includes(t.k) && !tag) { $('err').textContent = 'Выбери тег'; return; }
-  $('saveBtn').disabled = true;
   const op = { from, to, amount, tag, type: f.k === 'inc' ? tag : '', source: '', comment, date };
+  const label = `${fmt(amount)} · ${tag ? bare(tag) : t.name}`;
+  // сразу закрываем и показываем результат, таблица пишется в фоне
+  applyLocal(f, t, amount); closeEntry(); render(S); pending++;
+  $('hint').textContent = 'Записываю в таблицу…';
   google.script.run.withSuccessHandler(st => {
-    $('saveBtn').disabled = false; closeEntry(); render(st);
-    toast(`Сохранено: ${fmt(amount)} · ${tag ? bare(tag) : t.name}`);
-  }).withFailureHandler(fail).app_save(op);
+    if (--pending === 0) render(st);
+    toast('Записано: ' + label);
+  }).withFailureHandler(e => { pending--; toast('Не записалось: ' + label); fail(e); load(); }).app_save(op);
 }
-
 
 /* --- вкладка «Бюджет» --- */
 let B = null, bMonth = null;
@@ -489,7 +502,12 @@ function openHist(it) {
       <small>${o.tag ? '#' + esc(bare(o.tag)) : ''}${o.comment ? '<br>' + esc(o.comment) : ''}</small>
       <button class="x" onclick="undo('${esc(o.id)}')">отменить</button></div></div>`;
   });
-  $('hList').innerHTML = h || '<div class="loading">Операций из приложения пока нет.<br>Старые траты — в таблице.</div>';
+  let top = '';
+  if (it && it.parts && it.parts.length) top = `<h4>${esc(S.month)} · по тегам</h4>` + it.parts.map(p =>
+    `<div class="card"><div class="l"><b>${esc(bare(p.tag))}</b></div><div class="r"><span class="m">${fmt(p.sum)}</span></div></div>`).join('');
+  if (it && it.k === 'cat' && it.oblig && it.plan) top = `<h4>Оплачено ${fmt(it.sum)} из ${fmt(it.plan)}</h4>` + top;
+  if (h) h = (top ? '<h4>Записи из приложения</h4>' : '') + h;
+  $('hList').innerHTML = top + h || '<div class="loading">Пока пусто.</div>';
   $('history').classList.add('open');
 }
 function undo(id) {
