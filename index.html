@@ -18,6 +18,9 @@
   section { padding:2px 4px 6px; border-bottom:1px solid #e3e3e3; }
   section.inc { background:#fff; }
   .grid { display:grid; grid-template-columns:repeat(4,1fr); gap:2px 0; }
+  .grid.hs { grid-template-columns:none; grid-auto-flow:column; grid-auto-columns:25%; overflow-x:auto; scroll-snap-type:x mandatory; scrollbar-width:none; }
+  .grid.hs::-webkit-scrollbar { display:none; }
+  .grid.hs .it { scroll-snap-align:start; touch-action:pan-x pan-y; }
   .it { text-align:center; padding:4px 2px; user-select:none; -webkit-user-select:none; touch-action:pan-y; }
   .it .t { font-size:12.5px; color:#555; height:30px; display:flex; align-items:flex-end; justify-content:center; line-height:1.15; }
   .it .c { touch-action:none; will-change:transform; width:64px; height:64px; border-radius:50%; margin:5px auto 3px; display:flex; align-items:center; justify-content:center; color:#fff; font-size:17px; font-weight:600; transition:transform .12s, box-shadow .12s; }
@@ -128,7 +131,7 @@
   <div class="err" id="err"></div>
   <div class="chips" id="chips"></div>
   <div class="pad" id="pad"></div>
-  <div class="dates"><button data-d="-1" onclick="setDay(-1)">Вчера</button><button data-d="0" onclick="setDay(0)">Сегодня</button><button id="calBtn" onclick="$('dt').showPicker ? $('dt').showPicker() : $('dt').click()">📅</button><input type="date" id="dt" onchange="setDate(this.value)"></div>
+  <div class="dates"><button data-d="-1" onclick="setDay(-1); save()">Вчера</button><button data-d="0" onclick="setDay(0); save()">Сегодня</button><button id="calBtn" onclick="$('dt').showPicker ? $('dt').showPicker() : $('dt').click()">📅</button><input type="date" id="dt" onchange="if (this.value) { setDate(this.value); save(); }"></div>
 </div>
 
 <!-- история -->
@@ -259,8 +262,8 @@ function render(st) {
       <div class="c" style="background:${color({k})}${ring(x, k)}">${iconFor(x, k)}</div>
       <div class="s"${k === 'block' ? ' style="color:#06b07c"' : ''}>${txt || short(sum)}</div>${sub ? `<div class="s2">${sub}</div>` : ''}</div>`;
   let h = '';
-  h += `<section class="inc"><div class="grid">${S.incomes.map(x => circ(x, 'inc', x.name, x.sum)).join('')}</div></section>`;
-  h += `<section class="acc"><div class="grid">${S.accounts.map(x => circ(x, 'acc', x.name, x.sum)).join('')}</div></section>`;
+  h += `<section class="inc"><div class="grid hs">${S.incomes.map(x => circ(x, 'inc', x.name, x.sum)).join('')}</div></section>`;
+  h += `<section class="acc"><div class="grid hs">${S.accounts.map(x => circ(x, 'acc', x.name, x.sum)).join('')}</div></section>`;
   h += `<section class="exp"><div class="grid">${S.cats.map(x => circ(x, 'cat', x.name, x.sum, '', oblSum(x))).join('')}</div></section>`;
   h += `<section class="goal"><div class="grid">` + circ(S.expected, 'exp', 'Ожидаемые', S.expected.sum)
     + S.extra.map(x => circ(x, 'block', x.name, x.sum)).join('')
@@ -285,7 +288,7 @@ function canGo(f, t) {
 
 /* --- перетаскивание (как в CoinKeeper) + тап + долгое нажатие --- */
 function bindDrag(el) {
-  let sx, sy, drag = false, moved = false, over = null, rects = null, raf = 0, lx = 0, ly = 0;
+  let sx, sy, drag = false, moved = false, over = null, rects = null, raf = 0, lx = 0, ly = 0, scr = null, sl = 0;
   const it = () => byId(el.dataset.id);
   const g = $('ghost');
   const hit = () => {
@@ -298,13 +301,18 @@ function bindDrag(el) {
     if (over) over.classList.add('drop');
   };
   el.addEventListener('pointerdown', e => {
-    sx = e.clientX; sy = e.clientY; drag = false; moved = false; over = null;
+    sx = e.clientX; sy = e.clientY; drag = false; moved = false; over = null; scr = null;
     if (e.target.closest('.c')) el.setPointerCapture(e.pointerId);
   });
   el.addEventListener('pointermove', e => {
     if (sx == null) return;
     const dx = e.clientX - sx, dy = e.clientY - sy;
-    if (!moved && Math.hypot(dx, dy) > 8) moved = true;
+    if (!moved && Math.hypot(dx, dy) > 8) {
+      moved = true;
+      const row = el.closest('.hs');
+      if (row && Math.abs(dx) > Math.abs(dy) * 1.2) { scr = row; sl = row.scrollLeft; row.style.scrollSnapType = 'none'; }
+    }
+    if (scr) { scr.scrollLeft = sl - dx; return; }
     if (!drag && moved && canBeFrom(it())) {
       drag = true; el.classList.add('dragging');
       const f = it();
@@ -316,7 +324,9 @@ function bindDrag(el) {
     }
     if (drag) { e.preventDefault(); lx = e.clientX; ly = e.clientY; if (!raf) raf = requestAnimationFrame(hit); }
   });
-  const stop = () => { if (raf) cancelAnimationFrame(raf); raf = 0; g.style.display = 'none'; el.classList.remove('dragging'); if (over) over.classList.remove('drop'); sx = null; };
+  const stop = () => {
+    if (scr) { const w = scr.clientWidth / 4, row = scr; row.scrollTo({ left: Math.round(row.scrollLeft / w) * w, behavior: 'smooth' }); setTimeout(() => row.style.scrollSnapType = '', 400); scr = null; }
+    if (raf) cancelAnimationFrame(raf); raf = 0; g.style.display = 'none'; el.classList.remove('dragging'); if (over) over.classList.remove('drop'); sx = null; };
   el.addEventListener('pointerup', () => {
     const wasDrag = drag, tgt = over, wasMoved = moved;
     stop(); drag = false;
