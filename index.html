@@ -262,7 +262,8 @@ function render(st) {
   // неоплаченные подписки за месяц (03: ожидаемое − реальное) → ожидаемый остаток под реальным
   const subs = (S.cats.find(c => c.code === '03') || {});
   const subsLeft = Math.max(0, Math.round((subs.plan || 0) - (subs.sum || 0)));
-  const accEx = x => x.inBalance && subsLeft ? `<div class="ex">${fmt(Math.round(x.sum - subsLeft))}<i>−${fmt(subsLeft)} подписки</i></div>` : '';
+  const accEx = x => x.name === 'Freedom' && subsLeft ?   // подписки списываются с Freedom
+    `<div class="ex">${fmt(Math.round(x.sum - subsLeft))}<i>−${fmt(subsLeft)} подписки</i></div>` : '';
   const circ = (x, k, label, sum, sub, txt, extra) =>
     `<div class="it" data-id="${esc(x.id)}"><div class="t">${esc(label)}</div>
       <div class="c" style="background:${color({k})}${ring(x, k)}">${iconFor(x, k)}</div>
