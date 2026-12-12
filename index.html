@@ -73,6 +73,14 @@
   .card .r { text-align:right; font-size:16px; } .card .r .m { color:#e33; } .card .r .p { color:#0a8; }
   .card .r small { display:block; color:var(--mute); font-size:12.5px; max-width:200px; }
   .card .x { border:0; background:none; color:#c33; font-size:13px; padding:6px 0 0; }
+  .card.ed { cursor:pointer; } .card.ed:active { background:#f4f4f4; }
+  .top .rt.ed span { border-bottom:1px dashed #aaa; }
+  .pick { position:fixed; inset:0; background:rgba(0,0,0,.4); z-index:36; display:none; align-items:flex-end; }
+  .pick.open { display:flex; }
+  .pick .in { background:#fff; width:100%; max-height:70vh; overflow:auto; padding:8px 0 16px; border-radius:10px 10px 0 0; }
+  .pick .in b { display:block; padding:10px 18px; color:#666; font-weight:500; }
+  .pick .in button { display:block; width:100%; text-align:left; border:0; background:none; padding:12px 18px; font-size:16px; color:#333; }
+  .pick .in button.on { color:var(--green); font-weight:600; }
   .toast { position:fixed; left:50%; bottom:22px; transform:translateX(-50%); background:#333; color:#fff; padding:10px 16px; border-radius:20px; font-size:14px; display:none; z-index:40; white-space:nowrap; }
   .loading { text-align:center; padding:40px; color:var(--mute); }
   .modal { position:fixed; inset:0; background:rgba(0,0,0,.4); z-index:35; display:none; align-items:center; justify-content:center; }
@@ -128,7 +136,7 @@
 
 <!-- ввод -->
 <div class="scr" id="entry">
-  <div class="top"><button onclick="closeEntry()">✕</button><div class="rt"><span id="rFrom"></span><span>›</span><span id="rTo"></span></div><button onclick="save()" id="saveBtn">✓</button></div>
+  <div class="top"><button onclick="closeEntry()">✕</button><div class="rt" id="rt"><span id="rFrom" onclick="pickRoute('from')"></span><span>›</span><span id="rTo" onclick="pickRoute('to')"></span></div><button onclick="delEdit()" id="delBtn" style="display:none;color:#c33;font-size:20px">🗑</button><button onclick="save()" id="saveBtn">✓</button></div>
   <div class="disp"><div class="e" id="expr"></div><div class="v"><span id="val">0</span><small>KZT</small></div><div class="cm" id="cmView"></div></div>
   <div class="err" id="err"></div>
   <div class="chips" id="chips"></div>
@@ -157,6 +165,7 @@
   </div>
 </div>
 <div class="modal" id="cmModal"><div><b>Заметка</b><input id="cmt" placeholder="Начните писать здесь"><div class="b"><button onclick="$('cmModal').classList.remove('open')">ОТМЕНА</button><button onclick="saveCm()">СОХРАНИТЬ</button></div></div></div>
+<div class="pick" id="pick" onclick="if (event.target === this) this.classList.remove('open')"><div class="in" id="pickIn"></div></div>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -181,7 +190,7 @@ Object.defineProperty(google.script, 'run', { get() {
     return (...args) => {
       if (name === 'app_getState') { try { const c = JSON.parse(localStorage.getItem('budgetState') || 'null'); if (c && h.ok) h.ok(c); } catch (e) {} }
       apiCall(name, args).then(d => {
-        if (name === 'app_getState' || name === 'app_save' || name === 'app_undo') localStorage.setItem('budgetState', JSON.stringify(d));
+        if (name === 'app_getState' || name === 'app_save' || name === 'app_undo' || name === 'app_edit') localStorage.setItem('budgetState', JSON.stringify(d));
         h.ok && h.ok(d);
       }).catch(e => h.fail && h.fail(e));
     };
@@ -191,7 +200,7 @@ Object.defineProperty(google.script, 'run', { get() {
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 </script>
 <script>
-let S = null, from = null, to = null, tag = null, expr = '', comment = '', date = null;
+let S = null, from = null, to = null, tag = null, expr = '', comment = '', date = null, editId = null, fresh = false;
 const $ = id => document.getElementById(id);
 const fmt = n => (n == null ? '—' : (Math.round(n * 100) / 100).toLocaleString('ru-RU', {maximumFractionDigits: 2}) + ' ₸');
 const short = n => Math.abs(n) >= 1e6 ? (Math.round(n / 1e4) / 100).toLocaleString('ru-RU') + 'M ₸'
@@ -348,17 +357,81 @@ const KEYS = ['1','2','3','💬','↻', '4','5','6','−','%', '7','8','9','+','
 $('pad').innerHTML = KEYS.map((k, i) => `<button class="${i % 5 >= 3 ? 'op' : ''}" onclick="key('${k}')">${k}</button>`).join('');
 
 function openEntry(f, t) {
-  to = t.id; tag = null; expr = ''; comment = ''; setDay(0);
-  $('rFrom').textContent = f.name; $('rTo').textContent = t.full ? t.name : t.name;
+  to = t.id; tag = null; expr = ''; comment = ''; setDay(0); editMode(null); fresh = false;
   $('err').textContent = ''; $('cmView').textContent = ''; $('cmt').value = '';
+  route(f, t);
+  showVal();
+  $('entry').classList.add('open');
+}
+/* маршрут «откуда › куда» и теги под ним (тег сохраняется, если он есть у новой категории) */
+function route(f, t) {
+  $('rFrom').textContent = f.name; $('rTo').textContent = t.name;
   let tags = [];
   if (f.k === 'inc') tags = f.types;
   else if (['cat', 'block', 'exp'].includes(t.k)) tags = t.tags;
-  if (tags.length === 1 || f.k === 'inc') tag = tags[0] || null;
+  if (!tags.includes(tag)) tag = null;
+  if (!tag && (tags.length === 1 || f.k === 'inc')) tag = tags[0] || null;
   $('chips').style.display = tags.length ? 'flex' : 'none';
   $('chips').innerHTML = tags.map(x => `<button class="chip${x === tag ? ' on' : ''}" data-t="${esc(x)}" onclick="pick(this)">${esc(bare(x))}</button>`).join('');
-  showVal();
+}
+
+/* --- правка записи (как в CoinKeeper: нажал на запись в истории → тот же экран, всё можно поменять) --- */
+function editMode(id) {
+  editId = id;
+  $('delBtn').style.display = id ? '' : 'none';
+  $('rt').classList.toggle('ed', !!id);
+}
+/* строка журнала → круги «откуда» и «куда» */
+function opItems(o) {
+  let f, t;
+  if (o.kind === 'доход') { f = byId('inc:' + o.from); t = byId('acc:' + o.to); }
+  else if (o.kind === 'из накоплений') { f = byId('goal:' + o.from); t = byId('acc:' + o.to); }
+  else {
+    f = byId('acc:' + o.from);
+    t = o.kind === 'в накопления' ? byId('goal:' + o.to) : o.kind === 'перевод' ? byId('acc:' + o.to)
+      : o.to === '' ? byId('exp:') : /^\d+$/.test(String(o.to)) ? byId('block:' + o.to) : byId('cat:' + o.to);
+  }
+  return [f, t];
+}
+function openEdit(id) {
+  const o = S.recent.find(x => x.id === id);
+  if (!o) return;
+  if (id === 'local') { toast('Ещё записывается, подожди секунду'); return; }
+  if (o.kind === 'крупная') { if (confirm('Крупную трату изменить нельзя, только удалить (потом добавь заново на вкладке «Бюджет»). Удалить?')) undo(id, true); return; }
+  const [f, t] = opItems(o);
+  if (!f || !t) { toast('Не нашёл счёт или категорию этой записи'); return; }
+  from = f.id; to = t.id; tag = o.tag || null; comment = o.comment || '';
+  expr = String(o.amount).replace('.', ',');
+  const d = o.date.split('.'); setDate(d[2] + '-' + d[1] + '-' + d[0]);
+  editMode(id); fresh = true;
+  $('err').textContent = ''; $('cmt').value = comment; $('cmView').textContent = comment ? '💬 ' + comment : '';
+  route(f, t); showVal();
   $('entry').classList.add('open');
+}
+/* в режиме правки нажатие на «откуда»/«куда» — выбрать другой счёт/категорию */
+function pickRoute(side) {
+  if (!editId) return;
+  const f = byId(from), t = byId(to);
+  const list = side === 'from' ? all().filter(x => x.k === f.k && canGo(x, t)) : all().filter(x => canGo(f, x));
+  const kinds = {inc:'Доходы', acc:'Счета', cat:'Категории', exp:'Ожидаемые', block:'Блоки', goal:'Копилки'};
+  let h = '', last = '';
+  list.forEach(x => {
+    if (x.k !== last) { h += `<b>${kinds[x.k]}</b>`; last = x.k; }
+    h += `<button class="${x.id === (side === 'from' ? from : to) ? 'on' : ''}" onclick="setRoute('${side}','${esc(x.id)}')">${esc(x.name)}</button>`;
+  });
+  $('pickIn').innerHTML = h;
+  $('pick').classList.add('open');
+}
+function setRoute(side, id) {
+  if (side === 'from') from = id; else to = id;
+  $('pick').classList.remove('open');
+  route(byId(from), byId(to));
+}
+function delEdit() {
+  const id = editId;
+  if (!confirm('Удалить запись? Она уберётся из таблицы.')) return;
+  closeEntry();
+  undo(id, true);
 }
 function closeEntry() { $('entry').classList.remove('open'); }
 function pick(el) { tag = el.dataset.t; document.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c === el)); $('err').textContent = ''; }
@@ -371,6 +444,8 @@ function calc(s) {
 }
 function key(k) {
   $('err').textContent = '';
+  if (fresh && /^[\d,]$/.test(k)) expr = '';   // в правке первая цифра заменяет старую сумму
+  if (k !== '💬') fresh = false;
   if (k === '💬') { $('cmModal').classList.add('open'); setTimeout(() => $('cmt').focus(), 50); return; }
   if (k === '↻') { toast('Повторы — в следующей версии'); return; }
   if (k === '⌫') expr = expr.slice(0, -1);
@@ -416,6 +491,14 @@ function save() {
   if (['cat', 'block', 'exp'].includes(t.k) && !tag) { $('err').textContent = 'Выбери тег'; return; }
   const op = { from, to, amount, tag, type: f.k === 'inc' ? tag : '', source: '', comment, date };
   const label = `${fmt(amount)} · ${tag ? bare(tag) : t.name}`;
+  if (editId) {
+    const id = editId;
+    closeEntry(); $('history').classList.remove('open'); pending++;
+    $('hint').textContent = 'Сохраняю изменения…';
+    google.script.run.withSuccessHandler(st => { if (--pending === 0) render(st); toast('Изменено: ' + label); })
+      .withFailureHandler(e => { pending--; toast('Не изменилось: ' + (e.message || e)); fail(e); load(); }).app_edit(id, op);
+    return;
+  }
   // сразу закрываем и показываем результат, таблица пишется в фоне
   applyLocal(f, t, amount); closeEntry(); render(S); pending++;
   $('hint').textContent = 'Записываю в таблицу…';
@@ -518,10 +601,10 @@ function openHist(it) {
     const day = `${+d} ${months[+m - 1]}`;
     if (day !== last) { h += `<h4>${day}</h4>`; last = day; }
     const plus = o.kind === 'доход' || (it && it.k === 'acc' && o.to === it.name);
-    h += `<div class="card"><div class="l">${esc(o.from)}<b>${esc(o.kind === 'расход' ? (byId('cat:' + o.to) || {}).name || o.to : o.to)}</b></div>
+    h += `<div class="card ed" onclick="openEdit('${esc(o.id)}')"><div class="l">${esc(o.from)}<b>${esc(o.kind === 'расход' ? (byId('cat:' + o.to) || {}).name || o.to : o.to)}</b></div>
       <div class="r"><span class="${plus ? 'p' : 'm'}">${plus ? '+' : '−'} ${fmt(o.amount)}</span>
       <small>${o.tag ? '#' + esc(bare(o.tag)) : ''}${o.comment ? '<br>' + esc(o.comment) : ''}</small>
-      <button class="x" onclick="undo('${esc(o.id)}')">отменить</button></div></div>`;
+      </div></div>`;
   });
   let top = '';
   if (it && it.parts && it.parts.length) top = `<h4>${esc(S.month)} · по тегам</h4>` + it.parts.map(p =>
@@ -531,9 +614,9 @@ function openHist(it) {
   $('hList').innerHTML = top + h || '<div class="loading">Пока пусто.</div>';
   $('history').classList.add('open');
 }
-function undo(id) {
-  if (!confirm('Отменить операцию? Она уберётся из таблицы.')) return;
-  google.script.run.withSuccessHandler(st => { render(st); $('history').classList.remove('open'); toast('Отменено'); }).withFailureHandler(fail).app_undo(id);
+function undo(id, asked) {
+  if (!asked && !confirm('Отменить операцию? Она уберётся из таблицы.')) return;
+  google.script.run.withSuccessHandler(st => { render(st); $('history').classList.remove('open'); toast('Удалено'); }).withFailureHandler(fail).app_undo(id);
 }
 function toast(m) { const t = $('toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', 2500); }
 $('cmt').addEventListener('keydown', e => { if (e.key === 'Enter') saveCm(); });
