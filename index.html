@@ -13,6 +13,7 @@
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html, body { margin:0; font-family:Roboto,system-ui,sans-serif; background:var(--bg); color:var(--ink); overscroll-behavior:none; }
   header { position:sticky; top:0; z-index:5; background:#fff; display:flex; justify-content:space-around; padding:10px 4px; box-shadow:0 1px 4px rgba(0,0,0,.12); }
+  header { position:sticky; } .ver { position:absolute; right:2px; top:1px; font-size:17px; color:#999; background:none; border:0; padding:2px 5px; }
   header div { text-align:center; } header small { display:block; color:var(--mute); font-size:12px; } header b { font-size:16px; font-weight:500; }
   .hint { text-align:center; font-size:12.5px; color:var(--mute); padding:6px 12px 0; min-height:20px; }
   section { padding:2px 4px 6px; border-bottom:1px solid #e3e3e3; }
@@ -138,9 +139,10 @@
   <div><small>С учётом плана</small><b id="hPlan">—</b></div>
   <div><small>Потрачено</small><b id="hSpent">—</b></div>
   <div><small>В день</small><b id="hDay">—</b></div>
+  <button class="ver" onclick="showChanges()" aria-label="Настройки">⚙</button>
 </header>
 <div class="hint" id="hint">Загружаю…</div>
-<div id="entryTab"><div id="main"><div class="loading">Загружаю данные из таблицы…</div></div><div class="tabs"><button onclick="openHist(null)">Вся история</button><button onclick="load()">Обновить</button></div><div style="text-align:center;color:#bbb;font-size:12px;padding:4px 0 10px">версия 11 · 19.12</div></div><div id="budget"></div>
+<div id="entryTab"><div id="main"><div class="loading">Загружаю данные из таблицы…</div></div><div class="tabs"><button onclick="openHist(null)">Вся история</button><button onclick="load()">Обновить</button></div></div><div id="budget"></div>
 <nav class="bot"><button class="on" id="nIn" onclick="tab(0)">Ввод</button><button id="nBud" onclick="tab(1)">Бюджет</button></nav>
 <div class="ghost" id="ghost"></div>
 
@@ -732,6 +734,20 @@ function bindSwipe(sl) {
   };
   c.addEventListener('pointerup', end);
   c.addEventListener('pointercancel', () => { sx = null; on = false; c.style.transform = ''; });
+}
+
+/* версия и список изменений (нажать «v… · что нового» в шапке) */
+const CHANGES = [
+  ['v12 · 19.12', '⚙ в шапке: версия и что нового'],
+  ['v11 · 19.12', 'Под Freedom без подписи «−N подписки»'],
+  ['v9 · 19.12', 'Повторы каждый месяц / год: карточка «Надо оплатить», смахнуть влево — записать; остатки счетов до тиына'],
+  ['v8 · 19.12', 'Повтор траты: открой запись → ↻'],
+  ['v7 · 19.12', 'Тап по счёту открывает его историю (раньше открывалась случайная запись)'],
+  ['v6 · 19.12', 'Переводы между счетами: зажми круг и перетащи на другой счёт, или «Перевести на другой счёт» в экране счёта'],
+];
+function showChanges() {
+  $('pickIn').innerHTML = `<b>Версия ${CHANGES[0][0]}</b><b style="padding-top:0">Что нового</b>` + CHANGES.map(c => `<div style="padding:8px 18px;font-size:15px;color:#333"><span style="color:#08a070;font-weight:600">${c[0]}</span><br>${esc(c[1])}</div>`).join('');
+  $('pick').classList.add('open');
 }
 
 /* перевод между счетами из экрана счёта (то же, что перетащить счёт на счёт) */
