@@ -73,6 +73,8 @@
   .card .l { font-size:14px; color:#777; } .card .l b { display:block; color:#333; font-weight:500; font-size:15px; }
   .card .r { text-align:right; font-size:16px; } .card .r .m { color:#e33; } .card .r .p { color:#0a8; }
   .card .r small { display:block; color:var(--mute); font-size:12.5px; max-width:200px; }
+  .trf { display:flex; flex-wrap:wrap; gap:8px; margin:0 2px 6px; }
+  .trf button { border:0; border-radius:18px; background:var(--acc); color:#333; font-size:15px; padding:9px 14px; }
   .card .x { border:0; background:none; color:#c33; font-size:13px; padding:6px 0 0; }
   .card.ed { cursor:pointer; } .card.ed:active { background:#f4f4f4; }
   .top .rt.ed span { border-bottom:1px dashed #aaa; }
@@ -292,7 +294,7 @@ function render(st) {
 function mark() {
   document.querySelectorAll('.it').forEach(el => el.classList.toggle('from', el.dataset.id === from));
   const f = byId(from);
-  $('hint').textContent = f ? `Перетащи доход на счёт, счёт на категорию · нажми на круг — что внутри` : '';
+  $('hint').textContent = f ? `Перетащи доход на счёт, счёт на категорию или на другой счёт (зажми круг) · нажми на круг — что внутри` : '';
 }
 function canBeFrom(t) { return t.k === 'inc' || t.k === 'acc' || t.k === 'goal'; }
 function canGo(f, t) {
@@ -317,33 +319,41 @@ function bindDrag(el) {
     over = tgt;
     if (over) over.classList.add('drop');
   };
+  let lp = 0;
+  const startDrag = () => {
+    drag = true; el.classList.add('dragging');
+    const f = it();
+    rects = [...document.querySelectorAll('.it')].filter(x => canGo(f, byId(x.dataset.id))).map(x => {
+      const r = x.querySelector('.c').getBoundingClientRect();
+      return { el: x, l: r.left - 14, r: r.right + 14, t: r.top - 14, b: r.bottom + 14 };
+    });
+    g.style.background = color(f); g.innerHTML = el.querySelector('.c').innerHTML; g.style.display = 'flex';
+    lx = sx; ly = sy; if (!raf) raf = requestAnimationFrame(hit);
+  };
   el.addEventListener('pointerdown', e => {
     sx = e.clientX; sy = e.clientY; drag = false; moved = false; over = null; scr = null;
-    if (e.target.closest('.c')) el.setPointerCapture(e.pointerId);
+    if (e.target.closest('.c')) {
+      el.setPointerCapture(e.pointerId);
+      // долгое нажатие на круг — сразу тащим в любую сторону (так счёт можно перетащить на соседний счёт: перевод)
+      clearTimeout(lp);
+      lp = setTimeout(() => { if (sx != null && !moved && !drag && canBeFrom(it())) { moved = true; startDrag(); if (navigator.vibrate) navigator.vibrate(15); } }, 350);
+    }
   });
   el.addEventListener('pointermove', e => {
     if (sx == null) return;
     const dx = e.clientX - sx, dy = e.clientY - sy;
     if (!moved && Math.hypot(dx, dy) > 8) {
-      moved = true;
+      moved = true; clearTimeout(lp);
       const row = el.closest('.hs');
       if (row && Math.abs(dx) > Math.abs(dy) * 1.2) { scr = row; sl = row.scrollLeft; row.style.scrollSnapType = 'none'; }
     }
     if (scr) { scr.scrollLeft = sl - dx; return; }
-    if (!drag && moved && canBeFrom(it())) {
-      drag = true; el.classList.add('dragging');
-      const f = it();
-      rects = [...document.querySelectorAll('.it')].filter(x => canGo(f, byId(x.dataset.id))).map(x => {
-        const r = x.querySelector('.c').getBoundingClientRect();
-        return { el: x, l: r.left - 14, r: r.right + 14, t: r.top - 14, b: r.bottom + 14 };
-      });
-      g.style.background = color(f); g.innerHTML = el.querySelector('.c').innerHTML; g.style.display = 'flex';
-    }
+    if (!drag && moved && canBeFrom(it())) startDrag();
     if (drag) { e.preventDefault(); lx = e.clientX; ly = e.clientY; if (!raf) raf = requestAnimationFrame(hit); }
   });
   const stop = () => {
     if (scr) { const w = scr.clientWidth / 4, row = scr; row.scrollTo({ left: Math.round(row.scrollLeft / w) * w, behavior: 'smooth' }); setTimeout(() => row.style.scrollSnapType = '', 400); scr = null; }
-    if (raf) cancelAnimationFrame(raf); raf = 0; g.style.display = 'none'; el.classList.remove('dragging'); if (over) over.classList.remove('drop'); sx = null; };
+    clearTimeout(lp); if (raf) cancelAnimationFrame(raf); raf = 0; g.style.display = 'none'; el.classList.remove('dragging'); if (over) over.classList.remove('drop'); sx = null; };
   el.addEventListener('pointerup', () => {
     const wasDrag = drag, tgt = over, wasMoved = moved;
     stop(); drag = false;
@@ -610,10 +620,17 @@ function openHist(it) {
   let top = '';
   if (it && it.parts && it.parts.length) top = `<h4>${esc(S.month)} · по тегам</h4>` + it.parts.map(p =>
     `<div class="card"><div class="l"><b>${esc(bare(p.tag))}</b></div><div class="r"><span class="m">${fmt(p.sum)}</span></div></div>`).join('');
+  if (it && it.k === 'acc') top = `<h4>⇄ Перевести на другой счёт</h4><div class="trf">` + S.accounts.filter(a => a.name !== it.name)
+    .map(a => `<button onclick="transfer('${esc(it.id)}','${esc(a.id)}')">${esc(a.name)}</button>`).join('') + `</div>` + top;
   if (it && it.k === 'cat' && it.oblig && it.plan) top = `<h4>Оплачено ${fmt(it.sum)} из ${fmt(it.plan)}</h4>` + top;
   if (h) h = (top ? '<h4>Записи из приложения</h4>' : '') + h;
   $('hList').innerHTML = top + h || '<div class="loading">Пока пусто.</div>';
   $('history').classList.add('open');
+}
+/* перевод между счетами из экрана счёта (то же, что перетащить счёт на счёт) */
+function transfer(f, t) {
+  $('history').classList.remove('open');
+  from = f; mark(); openEntry(byId(f), byId(t));
 }
 function undo(id, asked) {
   if (!asked && !confirm('Отменить операцию? Она уберётся из таблицы.')) return;
