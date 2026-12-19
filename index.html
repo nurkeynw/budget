@@ -448,6 +448,12 @@ function delEdit() {
   closeEntry();
   undo(id, true);
 }
+/* повтор записи: та же сумма, счёт, категория, тег и заметка — новой записью на сегодня (старая остаётся) */
+function repeatEdit() {
+  if (!editId) return;
+  editMode(null); setDay(0); $('history').classList.remove('open');
+  save();
+}
 function closeEntry() { $('entry').classList.remove('open'); }
 function pick(el) { tag = el.dataset.t; document.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c === el)); $('err').textContent = ''; }
 
@@ -462,7 +468,7 @@ function key(k) {
   if (fresh && /^[\d,]$/.test(k)) expr = '';   // в правке первая цифра заменяет старую сумму
   if (k !== '💬') fresh = false;
   if (k === '💬') { $('cmModal').classList.add('open'); setTimeout(() => $('cmt').focus(), 50); return; }
-  if (k === '↻') { toast('Повторы — в следующей версии'); return; }
+  if (k === '↻') { if (editId) repeatEdit(); else toast('Чтобы повторить трату, открой её в истории и нажми ↻'); return; }
   if (k === '⌫') expr = expr.slice(0, -1);
   else if (k === '=') expr = String(calc(expr)).replace('.', ',');
   else if ('+−×÷'.includes(k)) { if (expr && !/[+−×÷,]$/.test(expr)) expr += k; else if (expr) expr = expr.slice(0, -1) + k; }
