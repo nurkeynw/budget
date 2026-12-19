@@ -28,7 +28,7 @@
   .it .ex { display:inline-block; margin-top:2px; padding:1px 6px; border-radius:8px; background:#ececec; color:#555; font-size:12px; line-height:1.35; }
   .it .ex i { display:block; font-style:normal; font-size:10.5px; color:var(--mute); }
   .inc .c { background:var(--inc);} .inc .s { color:var(--inc);}
-  .acc .c { background:var(--acc);} .acc .s { color:#f0a400;}
+  .acc .c { background:var(--acc);} .acc .s { color:#f0a400; font-size:12.5px; white-space:nowrap; letter-spacing:-.2px; }
   .exp .c { background:var(--exp);} .exp .s { color:#06b07c;}
   .goal .c { background:var(--goal);} .goal .s { color:#14a9b1;}
   .it.from .c { box-shadow:0 0 0 3px #fff, 0 0 0 6px #666; }
@@ -73,6 +73,13 @@
   .card .l { font-size:14px; color:#777; } .card .l b { display:block; color:#333; font-weight:500; font-size:15px; }
   .card .r { text-align:right; font-size:16px; } .card .r .m { color:#e33; } .card .r .p { color:#0a8; }
   .card .r small { display:block; color:var(--mute); font-size:12.5px; max-width:200px; }
+  .due { padding:6px 10px 2px; background:#f1f1f1; border-bottom:1px solid #e3e3e3; overflow:hidden; }
+  .due h5 { margin:4px 2px 6px; font-weight:500; color:#666; font-size:13px; text-transform:uppercase; }
+  .due .sl { position:relative; margin-bottom:8px; border-radius:3px; background:#08c98c; }
+  .due .sl::after { content:'✓ записать'; position:absolute; right:14px; top:50%; transform:translateY(-50%); color:#fff; font-size:14px; }
+  .due .card { margin:0; position:relative; z-index:1; touch-action:pan-y; background:#fafafa; border-left:3px solid #bbb; }
+  .due .card .r .m { color:#888; }
+  .due .card .x2 { border:0; background:none; color:#aaa; font-size:18px; padding:0 0 0 12px; align-self:center; }
   .trf { display:flex; flex-wrap:wrap; gap:8px; margin:0 2px 6px; }
   .trf button { border:0; border-radius:18px; background:var(--acc); color:#333; font-size:15px; padding:9px 14px; }
   .card .x { border:0; background:none; color:#c33; font-size:13px; padding:6px 0 0; }
@@ -203,11 +210,13 @@ Object.defineProperty(google.script, 'run', { get() {
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 </script>
 <script>
+let repPending = null, repFrom = null;
 let S = null, from = null, to = null, tag = null, expr = '', comment = '', date = null, editId = null, fresh = false;
 const $ = id => document.getElementById(id);
 const fmt = n => (n == null ? '—' : (Math.round(n * 100) / 100).toLocaleString('ru-RU', {maximumFractionDigits: 2}) + ' ₸');
 const short = n => Math.abs(n) >= 1e6 ? (Math.round(n / 1e4) / 100).toLocaleString('ru-RU') + 'M ₸'
   : Math.abs(n) >= 1e5 ? Math.round(n / 1000).toLocaleString('ru-RU') + 'k ₸' : fmt(n);
+const kop = n => (Math.round(n * 100) / 100).toLocaleString('ru-RU', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' ₸';   // счета — до тиына
 const bare = t => String(t).replace(/^\d\d\s+/, '').toLowerCase();   // «05 Кофейня» → «кофейня», как теги в CoinKeeper
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
@@ -275,20 +284,21 @@ function render(st) {
   const subs = (S.cats.find(c => c.code === '03') || {});
   const subsLeft = Math.max(0, Math.round((subs.plan || 0) - (subs.sum || 0)));
   const accEx = x => x.name === 'Freedom' && subsLeft ?   // подписки списываются с Freedom
-    `<div class="ex">${fmt(Math.round(x.sum - subsLeft))}<i>−${fmt(subsLeft)} подписки</i></div>` : '';
+    `<div class="ex">${kop(x.sum - subsLeft)}<i>−${fmt(subsLeft)} подписки</i></div>` : '';
   const circ = (x, k, label, sum, sub, txt, extra) =>
     `<div class="it" data-id="${esc(x.id)}"><div class="t">${esc(label)}</div>
       <div class="c" style="background:${color({k})}${ring(x, k)}">${iconFor(x, k)}</div>
       <div class="s"${k === 'block' ? ' style="color:#06b07c"' : ''}>${txt || short(sum)}</div>${sub ? `<div class="s2">${sub}</div>` : ''}${extra || ''}</div>`;
-  let h = '';
+  let h = dueHtml();
   h += `<section class="inc"><div class="grid hs">${S.incomes.map(x => circ(x, 'inc', x.name, x.sum)).join('')}</div></section>`;
-  h += `<section class="acc"><div class="grid hs">${S.accounts.map(x => circ(x, 'acc', x.name, x.sum, '', fmt(Math.round(x.sum)), accEx(x))).join('')}</div></section>`;
+  h += `<section class="acc"><div class="grid hs">${S.accounts.map(x => circ(x, 'acc', x.name, x.sum, '', kop(x.sum), accEx(x))).join('')}</div></section>`;
   h += `<section class="exp"><div class="grid">${S.cats.map(x => circ(x, 'cat', x.name, x.sum, '', oblSum(x))).join('')}</div></section>`;
   h += `<section class="goal"><div class="grid">` + circ(S.expected, 'exp', 'Ожидаемые', S.expected.sum)
     + S.extra.map(x => circ(x, 'block', x.name, x.sum)).join('')
     + S.goals.map(x => circ(x, 'goal', x.name, x.sum, x.target ? short(x.target).replace(' ₸', '') : '')).join('') + `</div></section>`;
   $('main').innerHTML = h;
   document.querySelectorAll('.it').forEach(bindDrag);
+  document.querySelectorAll('.due .sl').forEach(bindSwipe);
   mark();
 }
 function mark() {
@@ -392,7 +402,7 @@ function route(f, t) {
 
 /* --- правка записи (как в CoinKeeper: нажал на запись в истории → тот же экран, всё можно поменять) --- */
 function editMode(id) {
-  editId = id;
+  editId = id; repPending = null; repFrom = null;
   $('delBtn').style.display = id ? '' : 'none';
   $('rt').classList.toggle('ed', !!id);
 }
@@ -468,7 +478,7 @@ function key(k) {
   if (fresh && /^[\d,]$/.test(k)) expr = '';   // в правке первая цифра заменяет старую сумму
   if (k !== '💬') fresh = false;
   if (k === '💬') { $('cmModal').classList.add('open'); setTimeout(() => $('cmt').focus(), 50); return; }
-  if (k === '↻') { if (editId) repeatEdit(); else toast('Чтобы повторить трату, открой её в истории и нажми ↻'); return; }
+  if (k === '↻') { repMenu(); return; }
   if (k === '⌫') expr = expr.slice(0, -1);
   else if (k === '=') expr = String(calc(expr)).replace('.', ',');
   else if ('+−×÷'.includes(k)) { if (expr && !/[+−×÷,]$/.test(expr)) expr += k; else if (expr) expr = expr.slice(0, -1) + k; }
@@ -520,6 +530,9 @@ function save() {
       .withFailureHandler(e => { pending--; toast('Не изменилось: ' + (e.message || e)); fail(e); load(); }).app_edit(id, op);
     return;
   }
+  if (repPending) { const nx = addRep(op, repPending); toast('Буду напоминать, следующий раз ' + dTxt(nx)); }
+  if (repFrom) repAdvance(repFrom);
+  repPending = null; repFrom = null;
   // сразу закрываем и показываем результат, таблица пишется в фоне
   applyLocal(f, t, amount); closeEntry(); render(S); pending++;
   $('hint').textContent = 'Записываю в таблицу…';
@@ -630,6 +643,9 @@ function openHist(it) {
   let top = '';
   if (it && it.parts && it.parts.length) top = `<h4>${esc(S.month)} · по тегам</h4>` + it.parts.map(p =>
     `<div class="card"><div class="l"><b>${esc(bare(p.tag))}</b></div><div class="r"><span class="m">${fmt(p.sum)}</span></div></div>`).join('');
+  if (!it && reps().length) top = `<h4>↻ Повторы (напоминания)</h4>` + reps().map(r => { const T = byId(r.to), F = byId(r.from);
+    return `<div class="card"><div class="l">${esc(F ? F.name : '?')}<b>${esc(r.tag ? bare(r.tag) : T ? T.name : '?')}</b>${everyTxt(r)} · след. ${dTxt(r.next)}</div>
+      <div class="r"><span class="m">${fmt(r.amount)}</span><button class="x" onclick="repDel('${r.id}')">убрать</button></div></div>`; }).join('') + top;
   if (it && it.k === 'acc') top = `<h4>⇄ Перевести на другой счёт</h4><div class="trf">` + S.accounts.filter(a => a.name !== it.name)
     .map(a => `<button onclick="transfer('${esc(it.id)}','${esc(a.id)}')">${esc(a.name)}</button>`).join('') + `</div>` + top;
   if (it && it.k === 'cat' && it.oblig && it.plan) top = `<h4>Оплачено ${fmt(it.sum)} из ${fmt(it.plan)}</h4>` + top;
@@ -637,6 +653,87 @@ function openHist(it) {
   $('hList').innerHTML = top + h || '<div class="loading">Пока пусто.</div>';
   $('history').classList.add('open');
 }
+/* --- повторы: каждый месяц / каждый год. Хранятся на этом устройстве. В нужный день сверху карточка «надо оплатить»:
+   смахнул влево — записалось датой платежа; нажал — можно поменять сумму/дату; ✕ — пропустить этот раз. --- */
+const REP_KEY = 'budgetRepeats';
+const MON_G = ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
+function reps() { try { return JSON.parse(localStorage.getItem(REP_KEY) || '[]'); } catch (e) { return []; } }
+function setReps(a) { localStorage.setItem(REP_KEY, JSON.stringify(a)); }
+const dTxt = v => v.split('-').reverse().join('.');
+function everyTxt(r) { return r.every === 'm' ? `каждый месяц, ${r.day}-го` : `каждый год, ${r.day} ${MON_G[r.month - 1]}`; }
+function addPeriod(v, every, day) {
+  let [Y, M] = v.split('-').map(Number);
+  if (every === 'y') Y++; else if (++M > 12) { M = 1; Y++; }
+  return Y + '-' + String(M).padStart(2, '0') + '-' + String(Math.min(day, new Date(Y, M, 0).getDate())).padStart(2, '0');
+}
+function addRep(op, every) {
+  const [, m, d] = op.date.split('-').map(Number);
+  let next = addPeriod(op.date, every, d);
+  while (next <= S.today) next = addPeriod(next, every, d);
+  const a = reps();
+  a.push({ id: Date.now().toString(36), from: op.from, to: op.to, tag: op.tag || null, comment: op.comment || '', amount: op.amount, every, day: d, month: m, next });
+  setReps(a);
+  return next;
+}
+function repAdvance(id) { const a = reps(), r = a.find(x => x.id === id); if (r) { r.next = addPeriod(r.next, r.every, r.day); setReps(a); } }
+function repDel(id) { if (!confirm('Убрать этот повтор? Записанные траты останутся.')) return; setReps(reps().filter(x => x.id !== id)); openHist(null); render(S); }
+function repMenu() {
+  const [, m, d] = date.split('-').map(Number);
+  $('pickIn').innerHTML = `<b>Повтор</b>` + (editId ? `<button onclick="$('pick').classList.remove('open');repeatEdit()">Записать ещё раз сейчас (на сегодня)</button>` : '')
+    + `<button onclick="repSet('m')">Каждый месяц, ${d}-го</button><button onclick="repSet('y')">Каждый год, ${d} ${MON_G[m - 1]}</button>`;
+  $('pick').classList.add('open');
+}
+function repSet(every) {
+  $('pick').classList.remove('open');
+  const t = byId(to), amount = calc(expr);
+  if (!(amount > 0)) { $('err').textContent = 'Введи сумму'; return; }
+  if (['cat', 'block', 'exp'].includes(t.k) && !tag) { $('err').textContent = 'Выбери тег'; return; }
+  if (editId) {   // запись уже есть — просто ставим напоминание на следующие разы
+    const nx = addRep({ from, to, amount, tag, comment, date }, every);
+    closeEntry(); $('history').classList.remove('open'); render(S);
+    toast('Буду напоминать, следующий раз ' + dTxt(nx));
+  } else {        // новая трата — повтор включится, когда сохранишь
+    repPending = every;
+    $('err').textContent = '↻ ' + (every === 'm' ? 'каждый месяц' : 'каждый год') + ' — сохрани ✓';
+  }
+}
+function dueHtml() {
+  const due = reps().filter(r => r.next <= S.today && byId(r.from) && byId(r.to));
+  if (!due.length) return '';
+  return `<div class="due"><h5>Надо оплатить · смахни влево, чтобы записать</h5>` + due.map(r => {
+    const F = byId(r.from), T = byId(r.to);
+    return `<div class="sl" data-r="${esc(r.id)}"><div class="card"><div class="l">${esc(F.name)} · ${dTxt(r.next)}<b>${esc(r.tag ? bare(r.tag) : T.name)}${r.comment ? ' · ' + esc(r.comment) : ''}</b></div>
+      <div class="r" style="display:flex"><span class="m">${fmt(r.amount)}</span><button class="x2" onclick="event.stopPropagation();repSkip('${esc(r.id)}')">✕</button></div></div></div>`;
+  }).join('') + `</div>`;
+}
+function repLoad(r) { from = r.from; to = r.to; tag = r.tag; comment = r.comment; expr = String(r.amount).replace('.', ','); setDate(r.next); }
+function repDo(id) { const r = reps().find(x => x.id === id); if (!r) return; editMode(null); repLoad(r); repFrom = id; save(); }
+function repOpen(id) {
+  const r = reps().find(x => x.id === id); if (!r) return;
+  openEntry(byId(r.from), byId(r.to)); repLoad(r); repFrom = id; mark();
+  $('cmView').textContent = comment ? '💬 ' + comment : ''; $('cmt').value = comment;
+  route(byId(from), byId(to)); showVal();
+}
+function repSkip(id) { if (!confirm('Пропустить этот платёж в этот раз?')) return; repAdvance(id); render(S); toast('Пропущено'); }
+function bindSwipe(sl) {
+  const c = sl.querySelector('.card'); let sx = null, sy = null, dx = 0, on = false;
+  c.addEventListener('pointerdown', e => { if (e.target.closest('button')) return; sx = e.clientX; sy = e.clientY; dx = 0; on = false; });
+  c.addEventListener('pointermove', e => {
+    if (sx == null) return;
+    const mx = e.clientX - sx, my = e.clientY - sy;
+    if (!on && Math.abs(mx) > 8 && Math.abs(mx) > Math.abs(my)) { on = true; c.setPointerCapture(e.pointerId); c.style.transition = 'none'; }
+    if (on) { dx = Math.min(0, mx); c.style.transform = `translateX(${dx}px)`; }
+  });
+  const end = () => {
+    if (sx == null) return; const was = on; sx = null; on = false;
+    c.style.transition = 'transform .2s';
+    if (was && dx < -Math.min(110, c.offsetWidth * 0.3)) { c.style.transform = 'translateX(-100%)'; setTimeout(() => repDo(sl.dataset.r), 180); }
+    else { c.style.transform = ''; if (!was) repOpen(sl.dataset.r); }
+  };
+  c.addEventListener('pointerup', end);
+  c.addEventListener('pointercancel', () => { sx = null; on = false; c.style.transform = ''; });
+}
+
 /* перевод между счетами из экрана счёта (то же, что перетащить счёт на счёт) */
 function transfer(f, t) {
   $('history').classList.remove('open');
