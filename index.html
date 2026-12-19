@@ -645,9 +645,12 @@ function openHist(it) {
   let top = '';
   if (it && it.parts && it.parts.length) top = `<h4>${esc(S.month)} · по тегам</h4>` + it.parts.map(p =>
     `<div class="card"><div class="l"><b>${esc(bare(p.tag))}</b></div><div class="r"><span class="m">${fmt(p.sum)}</span></div></div>`).join('');
-  if (!it && reps().length) top = `<h4>↻ Повторы (напоминания)</h4>` + reps().map(r => { const T = byId(r.to), F = byId(r.from);
-    return `<div class="card"><div class="l">${esc(F ? F.name : '?')}<b>${esc(r.tag ? bare(r.tag) : T ? T.name : '?')}</b>${everyTxt(r)} · след. ${dTxt(r.next)}</div>
-      <div class="r"><span class="m">${fmt(r.amount)}</span><button class="x" onclick="repDel('${r.id}')">убрать</button></div></div>`; }).join('') + top;
+  // предстоящие повторы: в истории счёта (откуда), категории/«Ожидаемых» (куда или тег этой категории) и во всей истории
+  const up = reps().filter(r => !it || r.from === it.id || r.to === it.id
+    || (it.k === 'cat' && r.tag && String(r.tag).slice(0, 2) === it.code)).sort((a, b) => a.next < b.next ? -1 : 1);
+  if (up.length) top = `<h4>↻ Предстоящие</h4>` + up.map(r => { const T = byId(r.to), F = byId(r.from); const [, m, d] = r.next.split('-').map(Number);
+    return `<div class="card" style="background:#fafafa;border-left:3px solid #bbb" onclick="repOpen('${esc(r.id)}')"><div class="l">${d} ${MON_G[m - 1]} · ${esc(F ? F.name : '?')}<b>${esc(r.tag ? bare(r.tag) : T ? T.name : '?')}${r.comment ? ' · ' + esc(r.comment) : ''}</b>${everyTxt(r)}</div>
+      <div class="r"><span class="m" style="color:#888">${fmt(r.amount)}</span><button class="x" onclick="event.stopPropagation();repDel('${esc(r.id)}')">убрать</button></div></div>`; }).join('') + top;
   if (it && it.k === 'acc') top = `<h4>⇄ Перевести на другой счёт</h4><div class="trf">` + S.accounts.filter(a => a.name !== it.name)
     .map(a => `<button onclick="transfer('${esc(it.id)}','${esc(a.id)}')">${esc(a.name)}</button>`).join('') + `</div>` + top;
   if (it && it.k === 'cat' && it.oblig && it.plan) top = `<h4>Оплачено ${fmt(it.sum)} из ${fmt(it.plan)}</h4>` + top;
@@ -678,7 +681,7 @@ function addRep(op, every) {
   return next;
 }
 function repAdvance(id) { const a = reps(), r = a.find(x => x.id === id); if (r) { r.next = addPeriod(r.next, r.every, r.day); setReps(a); } }
-function repDel(id) { if (!confirm('Убрать этот повтор? Записанные траты останутся.')) return; setReps(reps().filter(x => x.id !== id)); openHist(null); render(S); }
+function repDel(id) { if (!confirm('Убрать этот повтор? Записанные траты останутся.')) return; setReps(reps().filter(x => x.id !== id)); $('history').classList.remove('open'); render(S); toast('Повтор убран'); }
 function repMenu() {
   const [, m, d] = date.split('-').map(Number);
   $('pickIn').innerHTML = `<b>Повтор</b>` + (editId ? `<button onclick="$('pick').classList.remove('open');repeatEdit()">Записать ещё раз сейчас (на сегодня)</button>` : '')
@@ -738,6 +741,7 @@ function bindSwipe(sl) {
 
 /* версия и список изменений (нажать «v… · что нового» в шапке) */
 const CHANGES = [
+  ['v13 · 19.12', 'В истории счёта и категории — «Предстоящие»: будущие повторы с датой'],
   ['v12 · 19.12', '⚙ в шапке: версия и что нового'],
   ['v11 · 19.12', 'Под Freedom без подписи «−N подписки»'],
   ['v9 · 19.12', 'Повторы каждый месяц / год: карточка «Надо оплатить», смахнуть влево — записать; остатки счетов до тиына'],
