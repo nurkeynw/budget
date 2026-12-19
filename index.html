@@ -212,7 +212,7 @@ Object.defineProperty(google.script, 'run', { get() {
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 </script>
 <script>
-let repPending = null, repFrom = null;
+let repPending = null, repFrom = null, repEditId = null;
 let S = null, from = null, to = null, tag = null, expr = '', comment = '', date = null, editId = null, fresh = false;
 const $ = id => document.getElementById(id);
 const fmt = n => (n == null ? '—' : (Math.round(n * 100) / 100).toLocaleString('ru-RU', {maximumFractionDigits: 2}) + ' ₸');
@@ -404,7 +404,7 @@ function route(f, t) {
 
 /* --- правка записи (как в CoinKeeper: нажал на запись в истории → тот же экран, всё можно поменять) --- */
 function editMode(id) {
-  editId = id; repPending = null; repFrom = null;
+  editId = id; repPending = null; repFrom = null; repEditId = null;
   $('delBtn').style.display = id ? '' : 'none';
   $('rt').classList.toggle('ed', !!id);
 }
@@ -437,7 +437,7 @@ function openEdit(id) {
 }
 /* в режиме правки нажатие на «откуда»/«куда» — выбрать другой счёт/категорию */
 function pickRoute(side) {
-  if (!editId) return;
+  if (!editId && !repEditId) return;
   const f = byId(from), t = byId(to);
   const list = side === 'from' ? all().filter(x => x.k === f.k && canGo(x, t)) : all().filter(x => canGo(f, x));
   const kinds = {inc:'Доходы', acc:'Счета', cat:'Категории', exp:'Ожидаемые', block:'Блоки', goal:'Копилки'};
@@ -480,7 +480,7 @@ function key(k) {
   if (fresh && /^[\d,]$/.test(k)) expr = '';   // в правке первая цифра заменяет старую сумму
   if (k !== '💬') fresh = false;
   if (k === '💬') { $('cmModal').classList.add('open'); setTimeout(() => $('cmt').focus(), 50); return; }
-  if (k === '↻') { repMenu(); return; }
+  if (k === '↻') { if (repEditId) { toast('Это уже повтор: меняй сумму, дату или счёт и жми ✓'); return; } repMenu(); return; }
   if (k === '⌫') expr = expr.slice(0, -1);
   else if (k === '=') expr = String(calc(expr)).replace('.', ',');
   else if ('+−×÷'.includes(k)) { if (expr && !/[+−×÷,]$/.test(expr)) expr += k; else if (expr) expr = expr.slice(0, -1) + k; }
@@ -524,6 +524,14 @@ function save() {
   if (['cat', 'block', 'exp'].includes(t.k) && !tag) { $('err').textContent = 'Выбери тег'; return; }
   const op = { from, to, amount, tag, type: f.k === 'inc' ? tag : '', source: '', comment, date };
   const label = `${fmt(amount)} · ${tag ? bare(tag) : t.name}`;
+  if (repEditId) {   // правка предстоящего повтора: меняем правило, в таблицу ничего не пишем
+    const a = reps(), r = a.find(x => x.id === repEditId);
+    if (r) { const [, m, d] = date.split('-').map(Number);
+      Object.assign(r, { from, to, tag: tag || null, comment, amount, next: date, day: d, month: m }); setReps(a); }
+    repEditId = null; closeEntry(); $('history').classList.remove('open'); render(S);
+    toast('Повтор изменён: ' + label + ', ' + dTxt(date));
+    return;
+  }
   if (editId) {
     const id = editId;
     closeEntry(); $('history').classList.remove('open'); pending++;
@@ -649,7 +657,7 @@ function openHist(it) {
   const up = reps().filter(r => !it || r.from === it.id || r.to === it.id
     || (it.k === 'cat' && r.tag && String(r.tag).slice(0, 2) === it.code)).sort((a, b) => a.next < b.next ? -1 : 1);
   if (up.length) top = `<h4>↻ Предстоящие</h4>` + up.map(r => { const T = byId(r.to), F = byId(r.from); const [, m, d] = r.next.split('-').map(Number);
-    return `<div class="card" style="background:#fafafa;border-left:3px solid #bbb" onclick="repOpen('${esc(r.id)}')"><div class="l">${d} ${MON_G[m - 1]} · ${esc(F ? F.name : '?')}<b>${esc(r.tag ? bare(r.tag) : T ? T.name : '?')}${r.comment ? ' · ' + esc(r.comment) : ''}</b>${everyTxt(r)}</div>
+    return `<div class="card" style="background:#fafafa;border-left:3px solid #bbb" onclick="repEditOpen('${esc(r.id)}')"><div class="l">${d} ${MON_G[m - 1]} · ${esc(F ? F.name : '?')}<b>${esc(r.tag ? bare(r.tag) : T ? T.name : '?')}${r.comment ? ' · ' + esc(r.comment) : ''}</b>${everyTxt(r)}</div>
       <div class="r"><span class="m" style="color:#888">${fmt(r.amount)}</span><button class="x" onclick="event.stopPropagation();repDel('${esc(r.id)}')">убрать</button></div></div>`; }).join('') + top;
   if (it && it.k === 'acc') top = `<h4>⇄ Перевести на другой счёт</h4><div class="trf">` + S.accounts.filter(a => a.name !== it.name)
     .map(a => `<button onclick="transfer('${esc(it.id)}','${esc(a.id)}')">${esc(a.name)}</button>`).join('') + `</div>` + top;
@@ -719,6 +727,14 @@ function repOpen(id) {
   $('cmView').textContent = comment ? '💬 ' + comment : ''; $('cmt').value = comment;
   route(byId(from), byId(to)); showVal();
 }
+function repEditOpen(id) {
+  const r = reps().find(x => x.id === id); if (!r) return;
+  openEntry(byId(r.from), byId(r.to)); repLoad(r); repEditId = id; fresh = true;
+  $('rt').classList.add('ed');
+  $('cmView').textContent = comment ? '💬 ' + comment : ''; $('cmt').value = comment;
+  route(byId(from), byId(to)); showVal();
+  $('err').textContent = '↻ Меняешь предстоящий платёж: ✓ сохранит, в траты не запишет';
+}
 function repSkip(id) { if (!confirm('Пропустить этот платёж в этот раз?')) return; repAdvance(id); render(S); toast('Пропущено'); }
 function bindSwipe(sl) {
   const c = sl.querySelector('.card'); let sx = null, sy = null, dx = 0, on = false;
@@ -741,6 +757,7 @@ function bindSwipe(sl) {
 
 /* версия и список изменений (нажать «v… · что нового» в шапке) */
 const CHANGES = [
+  ['v14 · 19.12', 'Предстоящий платёж можно изменить: нажми на него в истории → сумма, дата, счёт → ✓'],
   ['v13 · 19.12', 'В истории счёта и категории — «Предстоящие»: будущие повторы с датой'],
   ['v12 · 19.12', '⚙ в шапке: версия и что нового'],
   ['v11 · 19.12', 'Под Freedom без подписи «−N подписки»'],
