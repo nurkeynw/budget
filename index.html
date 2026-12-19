@@ -306,6 +306,10 @@ function canGo(f, t) {
 }
 
 /* --- перетаскивание (как в CoinKeeper) + тап + долгое нажатие --- */
+/* тап по кругу открывает экран сразу на pointerup, и браузер следом шлёт click в ту же точку —
+   он попадал в открывшуюся историю (на случайную запись). Глотаем этот click. */
+let eatClick = 0;
+document.addEventListener('click', e => { if (Date.now() < eatClick && !e.target.closest('.it')) { e.stopPropagation(); e.preventDefault(); eatClick = 0; } }, true);
 function bindDrag(el) {
   let sx, sy, drag = false, moved = false, over = null, rects = null, raf = 0, lx = 0, ly = 0, scr = null, sl = 0;
   const it = () => byId(el.dataset.id);
@@ -358,7 +362,7 @@ function bindDrag(el) {
     const wasDrag = drag, tgt = over, wasMoved = moved;
     stop(); drag = false;
     if (wasDrag) { if (tgt) { from = it().id; mark(); openEntry(it(), byId(tgt.dataset.id)); } return; }
-    if (!wasMoved) openHist(it());
+    if (!wasMoved) { eatClick = Date.now() + 500; openHist(it()); }
   });
   el.addEventListener('pointercancel', () => { stop(); drag = false; });
 }
