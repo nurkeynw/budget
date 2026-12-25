@@ -669,6 +669,14 @@ function openHist(it) {
       <div class="r"><span class="m" style="color:#888">${fmt(r.amount)}</span><button class="x" onclick="event.stopPropagation();repDel('${esc(r.id)}')">убрать</button></div></div>`; }).join('') + top;
   if (it && it.k === 'acc') top = `<h4>⇄ Перевести на другой счёт</h4><div class="trf">` + S.accounts.filter(a => a.name !== it.name)
     .map(a => `<button onclick="transfer('${esc(it.id)}','${esc(a.id)}')">${esc(a.name)}</button>`).join('') + `</div>` + top;
+  // «Ожидаемые»: из чего складывается — неоплаченные обязательные (план − оплачено)
+  if (it && it.k === 'exp') {
+    const rows = (it.parts && it.parts.length ? it.parts.map(p => ({ name: bare(p.tag), plan: p.plan, sum: p.sum }))
+      : S.cats.filter(c => c.oblig).map(c => ({ name: c.name, plan: c.plan, sum: c.sum }))).filter(r => r.plan - r.sum > 0.5);
+    top = (rows.length ? `<h4>${esc(S.month)} · осталось оплатить</h4>` + rows.map(r =>
+      `<div class="card"><div class="l"><b>${esc(r.name)}</b>оплачено ${fmt(r.sum)} из ${fmt(r.plan)}</div><div class="r"><span class="m">${fmt(r.plan - r.sum)}</span></div></div>`).join('')
+      : `<h4>${esc(S.month)} · всё оплачено</h4>`) + top;
+  }
   if (it && it.k === 'cat' && it.oblig && it.plan) top = `<h4>Оплачено ${fmt(it.sum)} из ${fmt(it.plan)}</h4>` + top;
   if (h) h = (top ? '<h4>Записи из приложения</h4>' : '') + h;
   $('hList').innerHTML = top + h || '<div class="loading">Пока пусто.</div>';
@@ -765,6 +773,7 @@ function bindSwipe(sl) {
 
 /* версия и список изменений (нажать «v… · что нового» в шапке) */
 const CHANGES = [
+  ['v16 · 25.12', 'Нажми «Ожидаемые» — видно, что осталось оплатить: по каждому обязательному платежу план, оплачено и остаток'],
   ['v15 · 25.12', 'Под Freedom Deposit серым — остаток без денег целей (Роды, Запас). Перевод в цель с депозита не уменьшает его реальный остаток'],
   ['v14 · 19.12', 'Предстоящий платёж можно изменить: нажми на него в истории → сумма, дата, счёт → ✓'],
   ['v13 · 19.12', 'В истории счёта и категории — «Предстоящие»: будущие повторы с датой'],
