@@ -81,6 +81,15 @@
   .due .card { margin:0; position:relative; z-index:1; touch-action:pan-y; background:#fafafa; border-left:3px solid #bbb; }
   .due .card .r .m { color:#888; }
   .due .card .x2 { border:0; background:none; color:#aaa; font-size:18px; padding:0 0 0 12px; align-self:center; }
+  .day { display:block; } .day .hd { display:flex; justify-content:space-between; align-items:baseline; }
+  .day .hd b { font-weight:500; color:#333; font-size:15px; } .day .hd span { color:#e33; font-size:16px; }
+  .day .hd small { color:var(--mute); font-size:12.5px; margin-left:6px; }
+  .day .bar { height:5px; background:#eee; border-radius:3px; margin-top:6px; overflow:hidden; } .day .bar i { display:block; height:100%; background:var(--exp); }
+  .day.zero { padding:6px 12px; margin-bottom:4px; box-shadow:none; background:#f6f6f6; } .day.zero .hd b { font-size:13.5px; color:#999; } .day.zero .hd span { color:#bbb; font-size:13.5px; }
+  .day .ls { display:none; margin-top:8px; border-top:1px solid #eee; } .day.op .ls { display:block; }
+  .day .ls div { display:flex; justify-content:space-between; font-size:14px; color:#555; padding:6px 0 0; } .day .ls div em { color:var(--mute); font-style:normal; font-size:12.5px; }
+  .avg { display:flex; gap:8px; margin:2px 2px 8px; } .avg div { flex:1; background:#fff; border-radius:3px; box-shadow:0 1px 2px rgba(0,0,0,.15); padding:9px 10px; }
+  .avg small { display:block; color:var(--mute); font-size:12px; } .avg b { font-weight:500; font-size:17px; color:#333; }
   .trf { display:flex; flex-wrap:wrap; gap:8px; margin:0 2px 6px; }
   .trf button { border:0; border-radius:18px; background:var(--acc); color:#333; font-size:15px; padding:9px 14px; }
   .card .x { border:0; background:none; color:#c33; font-size:13px; padding:6px 0 0; }
@@ -142,7 +151,7 @@
   <button class="ver" onclick="showChanges()" aria-label="Настройки">⚙</button>
 </header>
 <div class="hint" id="hint">Загружаю…</div>
-<div id="entryTab"><div id="main"><div class="loading">Загружаю данные из таблицы…</div></div><div class="tabs"><button onclick="openHist(null)">Вся история</button><button onclick="load()">Обновить</button></div></div><div id="budget"></div>
+<div id="entryTab"><div id="main"><div class="loading">Загружаю данные из таблицы…</div></div><div class="tabs"><button onclick="openHist(null)">Вся история</button><button onclick="openDays()">По дням</button><button onclick="load()">Обновить</button></div></div><div id="budget"></div>
 <nav class="bot"><button class="on" id="nIn" onclick="tab(0)">Ввод</button><button id="nBud" onclick="tab(1)">Бюджет</button></nav>
 <div class="ghost" id="ghost"></div>
 
@@ -522,7 +531,7 @@ function applyLocal(f, t, amount) {
   if (t.k === 'cat' && !t.oblig) { S.summary.spentMonth += amount; if (S.summary.left != null) S.summary.left -= amount; }
   if (t.k === 'cat' && tag) { const P = T.parts || (T.parts = []); const x = P.find(p => p.tag === tag); x ? x.sum += amount : P.push({tag, sum: amount}); P.sort((a, b) => b.sum - a.sum); }
   const d = date.split('-');
-  S.recent.unshift({ id: 'local', date: d[2] + '.' + d[1] + '.' + d[0], from: f.name, to: t.k === 'cat' ? t.full : t.name, amount, tag, comment, kind: f.k === 'inc' ? 'доход' : t.k === 'cat' ? 'расход' : '' });
+  S.recent.unshift({ id: 'local', date: d[2] + '.' + d[1] + '.' + d[0], from: f.name, to: t.k === 'cat' ? t.full : t.name, amount, tag, comment, kind: f.k === 'inc' ? 'доход' : t.k === 'cat' || t.k === 'exp' || t.k === 'block' ? 'расход' : t.k === 'goal' ? 'в накопления' : t.k === 'acc' ? 'перевод' : '', obl: t.k === 'exp' });
 }
 let pending = 0;
 function save() {
@@ -682,6 +691,52 @@ function openHist(it) {
   $('hList').innerHTML = top + h || '<div class="loading">Пока пусто.</div>';
   $('history').classList.add('open');
 }
+/* --- по дням: сколько ушло за каждый день. Тратой считаются расходы (категории, обязательные, блоки) и крупные траты;
+   переводы между счетами, в цели, в долг и доходы — нет. Данные — последние записи журнала, что пришли с сервера. --- */
+function dayKey(t) { const m = String(t).match(/(\d{1,2})\.(\d{1,2})\.(\d{4})/); return m ? m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0') : null; }
+function openDays() {
+  $('hTitle').textContent = 'По дням';
+  const MON = ['январь','февраль','март','апрель','май','июнь','июль','август','сентябрь','октябрь','ноябрь','декабрь'];
+  const WD = ['вс','пн','вт','ср','чт','пт','сб'];
+  const days = {};
+  S.recent.forEach(o => {
+    if (o.kind !== 'расход' && o.kind !== 'крупная') return;
+    const k = dayKey(o.date); if (!k) return;
+    const D = days[k] || (days[k] = { sum: 0, big: 0, obl: 0, ops: [] });
+    const a = +o.amount || 0;
+    D.sum += a; D.ops.push(o);
+    if (o.kind === 'крупная') D.big += a; else if (o.to === '' || o.obl) D.obl += a;
+  });
+  const keys = Object.keys(days).sort();
+  if (!keys.length) { $('hList').innerHTML = '<div class="loading">Пока нет трат.</div>'; $('history').classList.add('open'); return; }
+  // все дни подряд от первой записи до сегодня (дни без трат — с нулём), свежие сверху
+  const list = [], end = new Date(S.today + 'T12:00:00');
+  for (let d = new Date(keys[0] + 'T12:00:00'); d <= end; d.setDate(d.getDate() + 1)) list.unshift(iso(d));
+  // полоска — только траты «на жизнь» (без обязательных и крупных), чтобы ипотека не сплющивала обычные дни
+  const lf = D => D.sum - D.big - D.obl, max = Math.max(...keys.map(k => lf(days[k])), 1);
+  // средние за текущий месяц: всё / без обязательных и крупных (то, что уходит «на жизнь»)
+  const ym = S.today.slice(0, 7), first = keys[0] > ym + '-01' ? keys[0] : ym + '-01';
+  const n = list.filter(k => k.slice(0, 7) === ym && k >= first).length || 1;
+  let tot = 0, life = 0;
+  keys.filter(k => k.slice(0, 7) === ym).forEach(k => { tot += days[k].sum; life += days[k].sum - days[k].big - days[k].obl; });
+  let h = `<div class="avg"><div><small>В среднем в день</small><b>${fmt(Math.round(life / n))}</b><small>без обязательных и крупных</small></div>
+    <div><small>Всего за ${MON[+ym.slice(5) - 1]}</small><b>${fmt(Math.round(tot))}</b><small>${n} дн., со всем</small></div></div>`;
+  let lastM = '';
+  list.forEach(k => {
+    const D = days[k] || { sum: 0, big: 0, obl: 0, ops: [] }, [y, m, d] = k.split('-').map(Number);
+    if (k.slice(0, 7) !== lastM) { h += `<h4>${MON[m - 1]} ${y}</h4>`; lastM = k.slice(0, 7); }
+    const wd = WD[new Date(k + 'T12:00:00').getDay()];
+    const note = [D.obl ? 'обяз. ' + short(D.obl) : '', D.big ? 'крупная ' + short(D.big) : ''].filter(Boolean).join(', ');
+    h += `<div class="card day${D.sum ? '' : ' zero'}"${D.ops.length ? ' onclick="this.classList.toggle(\'op\')"' : ''}>
+      <div class="hd"><b>${d} ${MON_G[m - 1]}<small>${wd}${k === S.today ? ', сегодня' : ''}</small></b><span>${D.sum ? '− ' + fmt(D.sum) : '0'}</span></div>
+      ${note ? `<div style="font-size:12.5px;color:var(--mute);text-align:right">в т.ч. ${note}</div>` : ''}
+      ${D.sum ? `<div class="bar"><i style="width:${(lf(D) / max * 100).toFixed(1)}%"></i></div>` : ''}
+      <div class="ls">${D.ops.map(o => `<div><span>${esc(o.kind === 'крупная' ? o.to : o.tag ? bare(o.tag) : o.to === '' || o.obl ? 'Обязательное' : (byId('cat:' + o.to) || {}).name || o.to)}${o.comment ? ' <em>' + esc(o.comment) + '</em>' : ''}</span><span>${fmt(o.amount)}</span></div>`).join('')}</div>
+    </div>`;
+  });
+  $('hList').innerHTML = h;
+  $('history').classList.add('open');
+}
 /* --- повторы: каждый месяц / каждый год. Хранятся на этом устройстве. В нужный день сверху карточка «надо оплатить»:
    смахнул влево — записалось датой платежа; нажал — можно поменять сумму/дату; ✕ — пропустить этот раз. --- */
 const REP_KEY = 'budgetRepeats';
@@ -773,6 +828,7 @@ function bindSwipe(sl) {
 
 /* версия и список изменений (нажать «v… · что нового» в шапке) */
 const CHANGES = [
+  ['v17 · 25.12', 'Внизу «По дням»: сколько ушло за каждый день (расходы и крупные траты, без переводов), нажми на день — что именно; сверху среднее в день за месяц'],
   ['v16 · 25.12', 'Нажми «Ожидаемые» — видно, что осталось оплатить: по каждому обязательному платежу план, оплачено и остаток'],
   ['v15 · 25.12', 'Под Freedom Deposit серым — остаток без денег целей (Роды, Запас). Перевод в цель с депозита не уменьшает его реальный остаток'],
   ['v14 · 19.12', 'Предстоящий платёж можно изменить: нажми на него в истории → сумма, дата, счёт → ✓'],
