@@ -285,8 +285,11 @@ function render(st) {
   // неоплаченные подписки за месяц (03: ожидаемое − реальное) → ожидаемый остаток под реальным
   const subs = (S.cats.find(c => c.code === '03') || {});
   const subsLeft = Math.max(0, Math.round((subs.plan || 0) - (subs.sum || 0)));
+  // цели (Роды, Запас…) лежат на Freedom Deposit: под ним реальный − отложенное на цели
+  const goalsSum = S.goals.reduce((a, g) => a + (g.sum || 0), 0);
   const accEx = x => x.name === 'Freedom' && subsLeft ?   // подписки списываются с Freedom
-    `<div class="ex">${kop(x.sum - subsLeft)}</div>` : '';
+    `<div class="ex">${kop(x.sum - subsLeft)}</div>` : x.name === GOAL_ACC && goalsSum ?
+    `<div class="ex">${kop(x.sum - goalsSum)}</div>` : '';
   const circ = (x, k, label, sum, sub, txt, extra) =>
     `<div class="it" data-id="${esc(x.id)}"><div class="t">${esc(label)}</div>
       <div class="c" style="background:${color({k})}${ring(x, k)}">${iconFor(x, k)}</div>
@@ -505,11 +508,16 @@ function setDate(v) {
   $('calBtn').textContent = tag2 === null ? v.split('-').reverse().join('.') : '📅';
 }
 
+const GOAL_ACC = 'Freedom Deposit';
 function applyLocal(f, t, amount) {
   const F = S[{inc:'incomes', acc:'accounts', goal:'goals'}[f.k]].find(x => x.id === f.id);
   const T = t.k === 'exp' ? S.expected : S[{acc:'accounts', cat:'cats', block:'extra', goal:'goals'}[t.k]].find(x => x.id === t.id);
   if (F) F.sum += f.k === 'inc' ? amount : -amount;
   if (T) T.sum += t.k === 'exp' ? -amount : amount;
+  // деньги целей физически на Freedom Deposit: в цель → на депозит, из цели → с депозита
+  const D = S.accounts.find(x => x.name === GOAL_ACC);
+  if (D && t.k === 'goal') D.sum += amount;
+  if (D && f.k === 'goal') D.sum -= amount;
   if (t.k === 'exp' && tag) { const C = S.cats.find(c => c.code === tag.slice(0, 2)); if (C) C.sum += amount; }   // оплата обязательного → его категория
   if (t.k === 'cat' && !t.oblig) { S.summary.spentMonth += amount; if (S.summary.left != null) S.summary.left -= amount; }
   if (t.k === 'cat' && tag) { const P = T.parts || (T.parts = []); const x = P.find(p => p.tag === tag); x ? x.sum += amount : P.push({tag, sum: amount}); P.sort((a, b) => b.sum - a.sum); }
@@ -757,6 +765,7 @@ function bindSwipe(sl) {
 
 /* версия и список изменений (нажать «v… · что нового» в шапке) */
 const CHANGES = [
+  ['v15 · 25.12', 'Под Freedom Deposit серым — остаток без денег целей (Роды, Запас). Перевод в цель с депозита не уменьшает его реальный остаток'],
   ['v14 · 19.12', 'Предстоящий платёж можно изменить: нажми на него в истории → сумма, дата, счёт → ✓'],
   ['v13 · 19.12', 'В истории счёта и категории — «Предстоящие»: будущие повторы с датой'],
   ['v12 · 19.12', '⚙ в шапке: версия и что нового'],
