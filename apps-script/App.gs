@@ -207,6 +207,11 @@ function app_apply_(ss, op) {
     const type = op.type && src.types.indexOf(op.type) >= 0 ? op.type : src.types[0];
     const who = String(op.source || '').trim() || (type === 'вознаграждение' ? 'Депозит' : fv);
     let incDate = dateTxt, info = comment;
+    if (type !== 'зарплата') {
+      // доп. доход после зарплаты в конце месяца — уже деньги следующего месяца: датой 1-го числа, как сама зарплата
+      const bd = app_budgetDate_(ss, d, op);
+      if (bd !== dateTxt) { incDate = bd; info = (comment ? comment + ' · ' : '') + 'пришла ' + Utilities.formatDate(d, APP_TZ, 'dd.MM'); }
+    }
     if (type === 'зарплата' && d.getDate() >= APP_SALARY_DAY) {
       // зарплата в конце месяца = деньги следующего месяца: в «Доход» датой 1-го числа, с ней начинается новый месяц
       const nk = app_nextKey_(Utilities.formatDate(d, APP_TZ, 'MM.yyyy'));
@@ -245,12 +250,14 @@ function app_apply_(ss, op) {
     target = 'block|' + month.ref + '|' + tv + '|' + op.tag;
   } else if (fk === 'acc' && tk === 'goal') {
     kind = 'в накопления';
-    app_insertTop_(ss.getSheetByName(APP_SAVINGS), 3, 2, [dateTxt, amount, tv.toLowerCase(), comment]);
-    target = 'sav|' + [dateTxt, amount, tv.toLowerCase(), comment].join('|');
+    const sd = app_budgetDate_(ss, d, op);   // после зарплаты в конце месяца — в следующий месяц (датой 1-го)
+    app_insertTop_(ss.getSheetByName(APP_SAVINGS), 3, 2, [sd, amount, tv.toLowerCase(), comment]);
+    target = 'sav|' + [sd, amount, tv.toLowerCase(), comment].join('|');
   } else if (fk === 'goal' && tk === 'acc') {
     kind = 'из накоплений';
-    app_insertTop_(ss.getSheetByName(APP_SAVINGS), 3, 2, [dateTxt, -amount, fv.toLowerCase(), comment]);
-    target = 'sav|' + [dateTxt, -amount, fv.toLowerCase(), comment].join('|');
+    const sd = app_budgetDate_(ss, d, op);
+    app_insertTop_(ss.getSheetByName(APP_SAVINGS), 3, 2, [sd, -amount, fv.toLowerCase(), comment]);
+    target = 'sav|' + [sd, -amount, fv.toLowerCase(), comment].join('|');
   } else if (fk === 'acc' && tk === 'acc' && fv !== tv) {
     kind = 'перевод';
   } else {
@@ -336,9 +343,9 @@ function app_edit(id, op) {
     const amount = app_num_(String(op.amount).replace(/\s/g, '').replace(',', '.'));
     if (!(amount > 0)) throw new Error('Сумма должна быть больше нуля');
     const tk = app_split_(op.to)[0];
+    op._pos = i;   // месяц по зарплате — по месту старой записи в «Журнале»
     if (['cat', 'exp', 'block'].indexOf(tk) >= 0) {
       if (!op.tag) throw new Error('Выбери тег');
-      op._pos = i;
       app_opMonth_(ss, op.date ? new Date(op.date + 'T12:00:00') : new Date(), op);
     }
     app_revert_(ss, old);
@@ -413,6 +420,15 @@ function app_opMonth_(ss, d, op) {
   if (op.monthLabel) return app_monthByLabel_(ss, op.monthLabel);
   if (/^\*\.\d\d\.\d{4}$/.test(String(op.month || ''))) return app_monthByKey_(ss, String(op.month));
   return app_month_(ss, d, op._pos === undefined ? -1 : op._pos);
+}
+
+/** Дата для «Доход»/«Накопления» (лист бюджета берёт их по ключу *.MM.yyyy из даты): если по зарплате запись
+ *  относится уже к следующему месяцу — '01.MM.yyyy' этого месяца, иначе сама дата. */
+function app_budgetDate_(ss, d, op) {
+  const own = '*.' + Utilities.formatDate(d, APP_TZ, 'MM.yyyy');
+  const key = /^\*\.\d\d\.\d{4}$/.test(String(op.month || '')) ? String(op.month)
+    : app_budgetKey_(ss, d, op._pos === undefined ? -1 : op._pos);
+  return key === own ? Utilities.formatDate(d, APP_TZ, 'dd.MM.yyyy') : '01' + key.slice(1);
 }
 
 /* ---------- листы бюджета по годам ----------
