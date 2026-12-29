@@ -709,7 +709,14 @@ function app_newMonth_(ss) {
     const f = real.getFormulas();
     real.setValues(f.map(r => [r[0] ? r[0] : '']));
     // в «Сводке» показать новый месяц, если там выбор месяца текстом
-    try { ss.getSheetByName(APP_SUMMARY).getRange('C2').setValue(APP_MONTHS[m - 1]); } catch (e) {}
+    // в C2 строгий список месяцев: если нового месяца в списке нет, не пишем — иначе ошибка проверки данных
+    // всплывает позже (при сбросе изменений) и обрывает всю запись, хотя месяц уже создан (так было 29.12)
+    try {
+      const c2 = ss.getSheetByName(APP_SUMMARY).getRange('C2');
+      const dv = c2.getDataValidation();
+      const list = dv && dv.getCriteriaType() === SpreadsheetApp.DataValidationCriteria.VALUE_IN_LIST ? dv.getCriteriaValues()[0] : null;
+      if (!list || list.indexOf(APP_MONTHS[m - 1]) >= 0) { c2.setValue(APP_MONTHS[m - 1]); SpreadsheetApp.flush(); }
+    } catch (e) {}
     return APP_MONTHS[m - 1] + ' ' + y;
   }
 }
