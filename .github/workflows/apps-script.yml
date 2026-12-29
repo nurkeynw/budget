@@ -1,0 +1,72 @@
+name: Apps Script → таблица Budget
+
+# Каждый пуш в main, который меняет apps-script/, выкладывает код в Apps Script таблицы
+# и обновляет ТЕКУЩЕЕ развёртывание (ссылка /exec, которую зовёт приложение, остаётся прежней).
+# Можно запустить и вручную: вкладка Actions → этот workflow → Run workflow.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps-script/**'
+      - '.github/workflows/apps-script.yml'
+      - '.github/scripts/apps-script-sync.sh'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Выложить, даже если App.gs правили прямо в редакторе (их правки затрутся)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apps-script
+  cancel-in-progress: false
+
+env:
+  # Развёртывание, которое зовёт приложение (тот же ID стоит в index.html, он не секретный).
+  DEPLOYMENT_ID: AKfycbw1W6GjGG1OvNTvImRKDiLxHZoJjTIVkKsFzS5toGeYmYUaGwETlxYDP67WCtDKBJYK
+
+jobs:
+  deploy:
+    if: github.repository == 'nurkeynw/budget'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Установить clasp
+        run: npm install -g @google/clasp@3.4.1
+
+      - name: Проверить, что настройка сделана
+        id: check
+        env:
+          CLASPRC: ${{ secrets.CLASPRC_JSON }}
+          SCRIPT_ID: ${{ secrets.APPS_SCRIPT_ID }}
+        run: |
+          if [ -z "$CLASPRC" ] || [ -z "$SCRIPT_ID" ]; then
+            echo "::warning::Секреты CLASPRC_JSON и APPS_SCRIPT_ID ещё не добавлены — выкладку пропускаю. Инструкция: apps-script/README.md"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          umask 077
+          printf '%s' "$CLASPRC" > "$HOME/.clasprc.json"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Выложить в Apps Script
+        if: steps.check.outputs.ready == 'true'
+        env:
+          SCRIPT_ID: ${{ secrets.APPS_SCRIPT_ID }}
+          BEFORE: ${{ github.event.before }}
+          FORCE: ${{ inputs.force }}
+        run: bash .github/scripts/apps-script-sync.sh
+
+      - name: Убрать ключ
+        if: always()
+        run: rm -f "$HOME/.clasprc.json"
