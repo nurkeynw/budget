@@ -282,9 +282,13 @@ const color = it => ({inc:'var(--inc)', acc:'var(--acc)', cat:'var(--exp)', bloc
 function render(st) {
   S = st;
   if (!from || !byId(from)) from = (S.accounts[0] || {}).id;
-  // Баланс как в CoinKeeper: сумма счетов «в балансе» (Freedom + Kaspi + Halyk), в день = баланс / дни до конца месяца
+  // Баланс как в CoinKeeper: сумма счетов «в балансе» (Freedom + Kaspi + Halyk), в день = баланс / дни до конца бюджетного месяца
   const bal = S.accounts.filter(a => a.inBalance).reduce((a, x) => a + x.sum, 0);
-  const td = new Date(S.today + 'T12:00:00'), daysLeft = new Date(td.getFullYear(), td.getMonth() + 1, 0).getDate() - td.getDate() + 1;
+  // дни до конца бюджетного месяца: после зарплаты в конце месяца (29-го, 30-го) это конец следующего месяца
+  const td = new Date(S.today + 'T12:00:00');
+  let mEnd = new Date(td.getFullYear(), td.getMonth() + 1, 0);
+  if (S.split && S.today >= S.split.day) { const [nm, ny] = S.split.nextKey.slice(2).split('.').map(Number); mEnd = new Date(ny, nm, 0); }
+  const daysLeft = Math.round((Date.UTC(mEnd.getFullYear(), mEnd.getMonth(), mEnd.getDate()) - Date.UTC(td.getFullYear(), td.getMonth(), td.getDate())) / 864e5) + 1;
   $('hLeft').textContent = fmt(Math.round(bal));
   $('hSpent').textContent = short(S.summary.spentMonth);
   const withPlan = bal - (S.summary.planned || 0);
@@ -855,6 +859,7 @@ function bindSwipe(sl) {
 
 /* версия и список изменений (нажать «v… · что нового» в шапке) */
 const CHANGES = [
+  ['v20 · 30.12', '«В день» в шапке после зарплаты в конце месяца считается до конца следующего месяца (баланс с зарплатой / дни до 31.01), а не до конца текущего'],
   ['v19 · 29.12', 'Зарплата в конце месяца (29-го, 30-го) — это деньги следующего месяца: в «Доход» она пишется 1-м числом, и с неё начинается новый месяц. Траты до неё остаются в старом месяце, после — идут в новый. В день зарплаты в записи можно переключить «в бюджет: Декабрь ⇄ Январь»'],
   ['v17 · 25.12', 'Внизу «По дням»: сколько ушло за каждый день (расходы и крупные траты, без переводов), нажми на день — что именно; сверху среднее в день за месяц'],
   ['v16 · 25.12', 'Нажми «Ожидаемые» — видно, что осталось оплатить: по каждому обязательному платежу план, оплачено и остаток'],
