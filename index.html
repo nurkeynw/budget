@@ -93,6 +93,12 @@
   .trf { display:flex; flex-wrap:wrap; gap:8px; margin:0 2px 6px; }
   .trf button { border:0; border-radius:18px; background:var(--acc); color:#333; font-size:15px; padding:9px 14px; }
   .card .x { border:0; background:none; color:#c33; font-size:13px; padding:6px 0 0; }
+  .debt { display:none; flex-wrap:wrap; gap:6px 8px; align-items:center; padding:8px 10px; border-top:1px solid #eee; font-size:14px; color:#666; }
+  .debt input { font-size:16px; padding:7px 9px; border:1px solid #ddd; border-radius:8px; min-width:0; }
+  .debt input[type=text] { flex:1 1 140px; } .debt input[type=date] { flex:0 1 150px; }
+  .debt .chip { margin:0; }
+  .card .ok2 { border:0; border-radius:14px; background:#08c98c; color:#fff; font-size:13px; padding:5px 10px; margin-top:4px; }
+  .late { color:#d33; }
   .card.ed { cursor:pointer; } .card.ed:active { background:#f4f4f4; }
   .top .rt.ed span { border-bottom:1px dashed #aaa; }
   .pick { position:fixed; inset:0; background:rgba(0,0,0,.4); z-index:36; display:none; align-items:flex-end; }
@@ -161,6 +167,7 @@
   <div class="disp"><div class="e" id="expr"></div><div class="v"><span id="val">0</span><small>KZT</small></div><div class="cm" id="cmView"></div></div>
   <div class="err" id="err"></div>
   <div class="chips" id="chips"></div>
+  <div class="debt" id="debt"></div>
   <div class="pad" id="pad"></div>
   <div class="dates"><button data-d="-1" onclick="setDay(-1); save()">Вчера</button><button data-d="0" onclick="setDay(0); save()">Сегодня</button><button id="calBtn" onclick="$('dt').showPicker ? $('dt').showPicker() : $('dt').click()">📅</button><input type="date" id="dt" onchange="if (this.value) { setDate(this.value); save(); }"></div>
 </div>
@@ -222,6 +229,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 </script>
 <script>
 let repPending = null, repFrom = null, repEditId = null;
+let dName = '', dDue = '', debtMode = null, debtSel = [];
 let S = null, from = null, to = null, tag = null, expr = '', comment = '', date = null, editId = null, fresh = false;
 const $ = id => document.getElementById(id);
 const fmt = n => (n == null ? '—' : (Math.round(n * 100) / 100).toLocaleString('ru-RU', {maximumFractionDigits: 2}) + ' ₸');
@@ -298,7 +306,8 @@ function render(st) {
   const goalsSum = S.goals.reduce((a, g) => a + (g.sum || 0), 0);
   const accEx = x => x.name === 'Freedom' && subsLeft ?   // подписки списываются с Freedom
     `<div class="ex">${kop(x.sum - subsLeft)}</div>` : x.name === GOAL_ACC && goalsSum ?
-    `<div class="ex">${kop(x.sum - goalsSum)}</div>` : '';
+    `<div class="ex">${kop(x.sum - goalsSum)}</div>` : isDebt({...x, k:'acc'}) && debts().some(d => d.left > 0.5) ?
+    `<div class="ex">${debts().filter(d => d.left > 0.5).length} чел.</div>` : '';
   const circ = (x, k, label, sum, sub, txt, extra) =>
     `<div class="it" data-id="${esc(x.id)}"><div class="t">${esc(label)}</div>
       <div class="c" style="background:${color({k})}${ring(x, k)}">${iconFor(x, k)}</div>
@@ -396,7 +405,7 @@ const KEYS = ['1','2','3','💬','↻', '4','5','6','−','%', '7','8','9','+','
 $('pad').innerHTML = KEYS.map((k, i) => `<button class="${i % 5 >= 3 ? 'op' : ''}" onclick="key('${k}')">${k}</button>`).join('');
 
 function openEntry(f, t) {
-  to = t.id; tag = null; expr = ''; comment = ''; setDay(0); editMode(null); fresh = false;
+  to = t.id; tag = null; expr = ''; comment = ''; dName = ''; dDue = ''; setDay(0); editMode(null); fresh = false;
   $('err').textContent = ''; $('cmView').textContent = ''; $('cmt').value = '';
   route(f, t);
   showVal();
@@ -412,6 +421,7 @@ function route(f, t) {
   if (!tag && (tags.length === 1 || f.k === 'inc')) tag = tags[0] || null;
   $('chips').style.display = tags.length ? 'flex' : 'none';
   $('chips').innerHTML = tags.map(x => `<button class="chip${x === tag ? ' on' : ''}" data-t="${esc(x)}" onclick="pick(this)">${esc(bare(x))}</button>`).join('');
+  debtUi(f, t);
 }
 
 /* --- правка записи (как в CoinKeeper: нажал на запись в истории → тот же экран, всё можно поменять) --- */
@@ -439,7 +449,8 @@ function openEdit(id) {
   if (o.kind === 'крупная') { if (confirm('Крупную трату изменить нельзя, только удалить (потом добавь заново на вкладке «Бюджет»). Удалить?')) undo(id, true); return; }
   const [f, t] = opItems(o);
   if (!f || !t) { toast('Не нашёл счёт или категорию этой записи'); return; }
-  from = f.id; to = t.id; tag = o.tag || null; comment = o.comment || '';
+  from = f.id; to = t.id; tag = o.tag || null; comment = String(o.comment || ''); dName = ''; dDue = '';
+  debtLoad(f, t);
   expr = String(o.amount).replace('.', ',');
   const d = o.date.split('.'); setDate(d[2] + '-' + d[1] + '-' + d[0]);
   editMode(id); fresh = true;
@@ -518,7 +529,7 @@ function setDate(v) {
 }
 
 const GOAL_ACC = 'Freedom Deposit';
-function applyLocal(f, t, amount) {
+function applyLocal(f, t, amount, cm) {
   const F = S[{inc:'incomes', acc:'accounts', goal:'goals'}[f.k]].find(x => x.id === f.id);
   const T = t.k === 'exp' ? S.expected : S[{acc:'accounts', cat:'cats', block:'extra', goal:'goals'}[t.k]].find(x => x.id === t.id);
   if (F) F.sum += f.k === 'inc' ? amount : -amount;
@@ -531,7 +542,7 @@ function applyLocal(f, t, amount) {
   if (t.k === 'cat' && !t.oblig) { S.summary.spentMonth += amount; if (S.summary.left != null) S.summary.left -= amount; }
   if (t.k === 'cat' && tag) { const P = T.parts || (T.parts = []); const x = P.find(p => p.tag === tag); x ? x.sum += amount : P.push({tag, sum: amount}); P.sort((a, b) => b.sum - a.sum); }
   const d = date.split('-');
-  S.recent.unshift({ id: 'local', date: d[2] + '.' + d[1] + '.' + d[0], from: f.name, to: t.k === 'cat' ? t.full : t.name, amount, tag, comment, kind: f.k === 'inc' ? 'доход' : t.k === 'cat' || t.k === 'exp' || t.k === 'block' ? 'расход' : t.k === 'goal' ? 'в накопления' : t.k === 'acc' ? 'перевод' : '', obl: t.k === 'exp' });
+  S.recent.unshift({ id: 'local', date: d[2] + '.' + d[1] + '.' + d[0], from: f.name, to: t.k === 'cat' ? t.full : t.name, amount, tag, comment: cm, kind: f.k === 'inc' ? 'доход' : t.k === 'cat' || t.k === 'exp' || t.k === 'block' ? 'расход' : t.k === 'goal' ? 'в накопления' : t.k === 'acc' ? 'перевод' : '', obl: t.k === 'exp' });
 }
 let pending = 0;
 function save() {
@@ -539,7 +550,8 @@ function save() {
   const amount = calc(expr);
   if (!(amount > 0)) { $('err').textContent = 'Введи сумму'; return; }
   if (['cat', 'block', 'exp'].includes(t.k) && !tag) { $('err').textContent = 'Выбери тег'; return; }
-  const op = { from, to, amount, tag, type: f.k === 'inc' ? tag : '', source: '', comment, date };
+  if (debtMode && !dName.trim()) { $('err').textContent = debtMode === 'give' ? 'Кому дал в долг? Впиши имя' : 'Кто вернул? Выбери имя'; return; }
+  const op = { from, to, amount, tag, type: f.k === 'inc' ? tag : '', source: '', comment: debtComment(), date };
   const label = `${fmt(amount)} · ${tag ? bare(tag) : t.name}`;
   if (repEditId) {   // правка предстоящего повтора: меняем правило, в таблицу ничего не пишем
     const a = reps(), r = a.find(x => x.id === repEditId);
@@ -561,7 +573,7 @@ function save() {
   if (repFrom) repAdvance(repFrom);
   repPending = null; repFrom = null;
   // сразу закрываем и показываем результат, таблица пишется в фоне
-  applyLocal(f, t, amount); closeEntry(); render(S); pending++;
+  applyLocal(f, t, amount, op.comment); closeEntry(); render(S); pending++;
   $('hint').textContent = 'Записываю в таблицу…';
   google.script.run.withSuccessHandler(st => {
     if (--pending === 0) render(st);
@@ -678,6 +690,7 @@ function openHist(it) {
       <div class="r"><span class="m" style="color:#888">${fmt(r.amount)}</span><button class="x" onclick="event.stopPropagation();repDel('${esc(r.id)}')">убрать</button></div></div>`; }).join('') + top;
   if (it && it.k === 'acc') top = `<h4>⇄ Перевести на другой счёт</h4><div class="trf">` + S.accounts.filter(a => a.name !== it.name)
     .map(a => `<button onclick="transfer('${esc(it.id)}','${esc(a.id)}')">${esc(a.name)}</button>`).join('') + `</div>` + top;
+  if (isDebt(it)) top = debtHtml(it) + top;
   // «Ожидаемые»: из чего складывается — неоплаченные обязательные (план − оплачено)
   if (it && it.k === 'exp') {
     const rows = (it.parts && it.parts.length ? it.parts.map(p => ({ name: bare(p.tag), plan: p.plan, sum: p.sum }))
@@ -828,6 +841,7 @@ function bindSwipe(sl) {
 
 /* версия и список изменений (нажать «v… · что нового» в шапке) */
 const CHANGES = [
+  ['v18 · 25.12', 'Долги: перевод на «Долг» — пишешь имя и до какого числа вернуть. В «Долге» видно, кто сколько должен; «вернули» → выбрать счёт, долг уходит в «Вернули» с датой возврата'],
   ['v17 · 25.12', 'Внизу «По дням»: сколько ушло за каждый день (расходы и крупные траты, без переводов), нажми на день — что именно; сверху среднее в день за месяц'],
   ['v16 · 25.12', 'Нажми «Ожидаемые» — видно, что осталось оплатить: по каждому обязательному платежу план, оплачено и остаток'],
   ['v15 · 25.12', 'Под Freedom Deposit серым — остаток без денег целей (Роды, Запас). Перевод в цель с депозита не уменьшает его реальный остаток'],
@@ -843,6 +857,117 @@ const CHANGES = [
 function showChanges() {
   $('pickIn').innerHTML = `<b>Версия ${CHANGES[0][0]}</b><b style="padding-top:0">Что нового</b>` + CHANGES.map(c => `<div style="padding:8px 18px;font-size:15px;color:#333"><span style="color:#08a070;font-weight:600">${c[0]}</span><br>${esc(c[1])}</div>`).join('');
   $('pick').classList.add('open');
+}
+
+/* --- долги: перевод с любого счёта на «Долг» = дал в долг (имя + «вернуть до»), перевод с «Долга» на счёт = вернули.
+   Имя и даты пишутся в заметку записи «Журнала» («Долг: Имя · до 15.01.2027», «Возврат: Имя»), дата возврата = дата записи.
+   Список собирается из записей; записи, ушедшие за 300 последних, помнятся на телефоне (budgetDebtOps). --- */
+const DEBT_KEY = 'budgetDebtOps';
+const isDebt = x => !!x && x.k === 'acc' && /долг/i.test(x.name);
+const debtAcc = () => S.accounts.find(a => /долг/i.test(a.name));
+const RX_GIVE = /^Долг:\s*([^·]*?)\s*(?:·\s*до\s*(\d\d)\.(\d\d)\.(\d{4}))?\s*(?:·\s*(.*))?$/;
+const RX_BACK = /^Возврат:\s*([^·]*?)\s*(?:·\s*(.*))?$/;
+const dIso = d => { const p = String(d).split('.'); return p[2] + '-' + p[1] + '-' + p[0]; };
+const dTxtS = v => { const [, m, d] = v.split('-').map(Number); return `${d} ${MON_G[m - 1]}`; };
+function debtOps() {
+  const D = debtAcc(); if (!D) return [];
+  const isAcc = n => S.accounts.some(a => a.name === n && a.name !== D.name);
+  const now = [];
+  S.recent.forEach(o => {
+    let dir = null;
+    if (o.to === D.name && isAcc(o.from)) dir = 'give'; else if (o.from === D.name && isAcc(o.to)) dir = 'back';
+    if (!dir) return;
+    const c = String(o.comment || ''), g = c.match(RX_GIVE), b = c.match(RX_BACK);
+    const name = (dir === 'give' ? g && g[1] : b && b[1]) || '';
+    now.push({ id: o.id, date: dIso(o.date), dir, name, due: dir === 'give' && g && g[4] ? `${g[4]}-${g[3]}-${g[2]}` : '', amount: o.amount, acc: dir === 'give' ? o.from : o.to });
+  });
+  // помним то, что ушло дальше 300 последних записей; удалённое (было в окне, а теперь нет) — забываем
+  let old = []; try { old = JSON.parse(localStorage.getItem(DEBT_KEY) || '[]'); } catch (e) {}
+  const ids = new Set(now.map(x => x.id)), full = S.recent.length < 300;
+  const minD = S.recent.reduce((m, o) => { const v = dIso(o.date); return v < m ? v : m; }, '9999');
+  const keep = full ? [] : old.filter(x => !ids.has(x.id) && x.date < minD);
+  const saved = now.filter(x => x.id !== 'local').concat(keep);
+  try { localStorage.setItem(DEBT_KEY, JSON.stringify(saved)); } catch (e) {}
+  return now.concat(keep);
+}
+function debts() {
+  const m = {};
+  debtOps().forEach(o => {
+    const k = o.name.toLowerCase() || '—';
+    const d = m[k] || (m[k] = { name: o.name || 'Без имени', given: 0, back: 0, first: '', due: '', last: '', ops: 0 });
+    d.ops++;
+    if (o.dir === 'give') { d.given += o.amount; if (!d.first || o.date < d.first) d.first = o.date; if (o.due && o.due > d.due) d.due = o.due; }
+    else { d.back += o.amount; if (o.date > d.last) d.last = o.date; }
+  });
+  return Object.values(m).map(d => ({ ...d, left: Math.round((d.given - d.back) * 100) / 100 }));
+}
+function debtHtml() {
+  const all = debts(), open = all.filter(d => d.left > 0.5).sort((a, b) => (a.due || '9') < (b.due || '9') ? -1 : 1);
+  const done = all.filter(d => d.left <= 0.5 && d.last).sort((a, b) => a.last < b.last ? 1 : -1);
+  debtSel = open;
+  let h = `<h4>Кто должен${open.length ? ' · ' + fmt(open.reduce((a, d) => a + d.left, 0)) : ''}</h4>`;
+  h += open.length ? open.map((d, i) => {
+    const late = d.due && d.due < S.today;
+    return `<div class="card"><div class="l"><b>${esc(d.name)}</b>${d.first ? 'дал ' + dTxtS(d.first) : ''}${d.due ? ` · <span class="${late ? 'late' : ''}">вернуть до ${dTxtS(d.due)}${late ? ' (просрочено)' : ''}</span>` : ''}${d.back ? `<br>уже вернул ${fmt(d.back)} из ${fmt(d.given)}` : ''}</div>
+      <div class="r"><span class="m">${fmt(d.left)}</span><button class="ok2" onclick="debtBack(${i})">вернули</button></div></div>`; }).join('')
+    : `<div class="card"><div class="l">Сейчас никто не должен</div></div>`;
+  h += `<div class="trf"><button onclick="debtGive()">＋ Дать в долг</button></div>`;
+  if (done.length) h += `<h4>Вернули</h4>` + done.slice(0, 20).map(d =>
+    `<div class="card" style="background:#fafafa"><div class="l"><b>${esc(d.name)}</b>${d.first ? 'дал ' + dTxtS(d.first) + ' → ' : ''}вернул ${dTxtS(d.last)}</div><div class="r"><span style="color:#888">${fmt(d.given)}</span></div></div>`).join('');
+  return h;
+}
+/* «Дать в долг»: выбрать, с какого счёта */
+function debtGive() {
+  const D = debtAcc();
+  $('pickIn').innerHTML = '<b>С какого счёта?</b>' + S.accounts.filter(a => a.id !== D.id)
+    .map(a => `<button onclick="debtGo('${esc(a.id)}','${esc(D.id)}')">${esc(a.name)}</button>`).join('');
+  $('pick').classList.add('open');
+}
+/* «Вернули»: выбрать, на какой счёт пришли деньги; имя и остаток подставятся */
+function debtBack(i) {
+  const D = debtAcc(), d = debtSel[i]; if (!d) return;
+  $('pickIn').innerHTML = `<b>${esc(d.name)} вернул ${fmt(d.left)} · на какой счёт?</b>` + S.accounts.filter(a => a.id !== D.id)
+    .map(a => `<button onclick="debtGo('${esc(D.id)}','${esc(a.id)}',${i})">${esc(a.name)}</button>`).join('');
+  $('pick').classList.add('open');
+}
+function debtGo(f, t, i) {
+  $('pick').classList.remove('open'); $('history').classList.remove('open');
+  from = f; mark(); openEntry(byId(f), byId(t));
+  if (i != null && debtSel[i]) { dName = debtSel[i].name; expr = String(debtSel[i].left).replace('.', ','); showVal(); debtUi(byId(f), byId(t)); }
+}
+/* поля под суммой в экране ввода */
+function debtUi(f, t) {
+  debtMode = isDebt(t) && f && f.k === 'acc' ? 'give' : isDebt(f) && t && t.k === 'acc' ? 'back' : null;
+  const el = $('debt'); el.style.display = debtMode ? 'flex' : 'none';
+  if (!debtMode) { el.innerHTML = ''; return; }
+  const all = debts(), names = all.map(d => d.name).filter(n => n !== 'Без имени');
+  if (debtMode === 'give') {
+    el.innerHTML = `<input type="text" id="dName" placeholder="Кому (имя)" list="dNames" autocomplete="off" value="${esc(dName)}" oninput="dName=this.value;$('err').textContent=''">
+      <datalist id="dNames">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+      <span>вернуть до</span><input type="date" id="dDue" value="${esc(dDue)}" onchange="dDue=this.value">`;
+  } else {
+    debtSel = all.filter(d => d.left > 0.5);
+    el.innerHTML = `<span>Кто вернул:</span>` + debtSel.map((d, i) => `<button class="chip${d.name === dName ? ' on' : ''}" onclick="debtPick(${i})">${esc(d.name)} · ${short(d.left)}</button>`).join('')
+      + `<input type="text" id="dName" placeholder="или впиши имя" value="${esc(dName)}" oninput="dName=this.value;$('err').textContent=''">`;
+  }
+}
+function debtPick(i) {
+  const d = debtSel[i]; if (!d) return;
+  dName = d.name; if (!expr) { expr = String(d.left).replace('.', ','); showVal(); }
+  $('err').textContent = ''; debtUi(byId(from), byId(to));
+}
+/* заметка записи: служебная часть + то, что вписано в 💬 */
+function debtComment() {
+  if (!debtMode) return comment;
+  const n = dName.trim().replace(/·/g, '');
+  const due = debtMode === 'give' && dDue ? ' · до ' + dDue.split('-').reverse().join('.') : '';
+  return (debtMode === 'give' ? 'Долг: ' : 'Возврат: ') + n + due + (comment ? ' · ' + comment : '');
+}
+/* правка записи о долге: разобрать заметку обратно на имя, дату и свою заметку */
+function debtLoad(f, t) {
+  const g = isDebt(t) && comment.match(RX_GIVE), b = isDebt(f) && comment.match(RX_BACK);
+  if (g) { dName = g[1]; dDue = g[4] ? `${g[4]}-${g[3]}-${g[2]}` : ''; comment = g[5] || ''; }
+  else if (b) { dName = b[1]; comment = b[2] || ''; }
 }
 
 /* перевод между счетами из экрана счёта (то же, что перетащить счёт на счёт) */
