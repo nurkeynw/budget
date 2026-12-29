@@ -158,7 +158,7 @@
 <!-- ввод -->
 <div class="scr" id="entry">
   <div class="top"><button onclick="closeEntry()">✕</button><div class="rt" id="rt"><span id="rFrom" onclick="pickRoute('from')"></span><span>›</span><span id="rTo" onclick="pickRoute('to')"></span></div><button onclick="delEdit()" id="delBtn" style="display:none;color:#c33;font-size:20px">🗑</button><button onclick="save()" id="saveBtn">✓</button></div>
-  <div class="disp"><div class="e" id="expr"></div><div class="v"><span id="val">0</span><small>KZT</small></div><div class="cm" id="cmView"></div></div>
+  <div class="disp"><div class="e" id="expr"></div><div class="v"><span id="val">0</span><small>KZT</small></div><div class="cm" id="cmView"></div><div class="cm" id="monView" onclick="toggleMon()" style="display:none"></div></div>
   <div class="err" id="err"></div>
   <div class="chips" id="chips"></div>
   <div class="pad" id="pad"></div>
@@ -223,6 +223,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 <script>
 let repPending = null, repFrom = null, repEditId = null;
 let S = null, from = null, to = null, tag = null, expr = '', comment = '', date = null, editId = null, fresh = false;
+let bmon = null, editMon = '';   // месяц бюджета, выбранный вручную (ключ *.MM.yyyy); месяц правимой записи
 const $ = id => document.getElementById(id);
 const fmt = n => (n == null ? '—' : (Math.round(n * 100) / 100).toLocaleString('ru-RU', {maximumFractionDigits: 2}) + ' ₸');
 const short = n => Math.abs(n) >= 1e6 ? (Math.round(n / 1e4) / 100).toLocaleString('ru-RU') + 'M ₸'
@@ -396,7 +397,7 @@ const KEYS = ['1','2','3','💬','↻', '4','5','6','−','%', '7','8','9','+','
 $('pad').innerHTML = KEYS.map((k, i) => `<button class="${i % 5 >= 3 ? 'op' : ''}" onclick="key('${k}')">${k}</button>`).join('');
 
 function openEntry(f, t) {
-  to = t.id; tag = null; expr = ''; comment = ''; setDay(0); editMode(null); fresh = false;
+  to = t.id; tag = null; expr = ''; comment = ''; editMode(null); setDay(0); fresh = false;
   $('err').textContent = ''; $('cmView').textContent = ''; $('cmt').value = '';
   route(f, t);
   showVal();
@@ -408,6 +409,7 @@ function route(f, t) {
   let tags = [];
   if (f.k === 'inc') tags = f.types;
   else if (['cat', 'block', 'exp'].includes(t.k)) tags = t.tags;
+  monUpd();
   if (!tags.includes(tag)) tag = null;
   if (!tag && (tags.length === 1 || f.k === 'inc')) tag = tags[0] || null;
   $('chips').style.display = tags.length ? 'flex' : 'none';
@@ -416,7 +418,7 @@ function route(f, t) {
 
 /* --- правка записи (как в CoinKeeper: нажал на запись в истории → тот же экран, всё можно поменять) --- */
 function editMode(id) {
-  editId = id; repPending = null; repFrom = null; repEditId = null;
+  editId = id; bmon = null; editMon = ''; repPending = null; repFrom = null; repEditId = null;
   $('delBtn').style.display = id ? '' : 'none';
   $('rt').classList.toggle('ed', !!id);
 }
@@ -441,8 +443,8 @@ function openEdit(id) {
   if (!f || !t) { toast('Не нашёл счёт или категорию этой записи'); return; }
   from = f.id; to = t.id; tag = o.tag || null; comment = o.comment || '';
   expr = String(o.amount).replace('.', ',');
+  editMode(id); editMon = o.mon || ''; fresh = true;
   const d = o.date.split('.'); setDate(d[2] + '-' + d[1] + '-' + d[0]);
-  editMode(id); fresh = true;
   $('err').textContent = ''; $('cmt').value = comment; $('cmView').textContent = comment ? '💬 ' + comment : '';
   route(f, t); showVal();
   $('entry').classList.add('open');
@@ -515,6 +517,30 @@ function setDate(v) {
   const tag2 = v === t ? '0' : v === iso(y) ? '-1' : null;
   document.querySelectorAll('.dates button[data-d]').forEach(b => b.classList.toggle('on', b.dataset.d === tag2));
   $('calBtn').textContent = tag2 === null ? v.split('-').reverse().join('.') : '📅';
+  monUpd();
+}
+/* зарплата пришла в конце месяца (29-го, 30-го) → с неё начинается следующий месяц бюджета.
+   Траты с этого дня по умолчанию идут в новый месяц; в день зарплаты можно переключить «в Декабрь ⇄ в Январь». */
+function monZone() {
+  const sp = S && S.split, t = to && byId(to);
+  if (!sp || !t || !['cat', 'block', 'exp'].includes(t.k) || !date) return null;
+  if (date.slice(0, 7) !== sp.day.slice(0, 7) || date < sp.day) return null;
+  const [y, m] = sp.day.split('-');
+  return { cur: { key: '*.' + m + '.' + y, label: sp.cur }, next: { key: sp.nextKey, label: sp.next } };
+}
+function monUpd() {
+  const z = monZone(), el = $('monView');
+  if (!el) return;
+  if (!z) { el.style.display = 'none'; return; }
+  const k = bmon || (editMon === z.cur.label ? z.cur.key : z.next.key);
+  el.textContent = '📆 в бюджет: ' + (k === z.cur.key ? z.cur.label : z.next.label) + ' ⇄';
+  el.style.display = '';
+}
+function toggleMon() {
+  const z = monZone(); if (!z) return;
+  const k = bmon || (editMon === z.cur.label ? z.cur.key : z.next.key);
+  bmon = k === z.cur.key ? z.next.key : z.cur.key;
+  monUpd();
 }
 
 const GOAL_ACC = 'Freedom Deposit';
@@ -540,6 +566,7 @@ function save() {
   if (!(amount > 0)) { $('err').textContent = 'Введи сумму'; return; }
   if (['cat', 'block', 'exp'].includes(t.k) && !tag) { $('err').textContent = 'Выбери тег'; return; }
   const op = { from, to, amount, tag, type: f.k === 'inc' ? tag : '', source: '', comment, date };
+  if (bmon && monZone()) op.month = bmon;
   const label = `${fmt(amount)} · ${tag ? bare(tag) : t.name}`;
   if (repEditId) {   // правка предстоящего повтора: меняем правило, в таблицу ничего не пишем
     const a = reps(), r = a.find(x => x.id === repEditId);
@@ -828,6 +855,7 @@ function bindSwipe(sl) {
 
 /* версия и список изменений (нажать «v… · что нового» в шапке) */
 const CHANGES = [
+  ['v19 · 29.12', 'Зарплата в конце месяца (29-го, 30-го) — это деньги следующего месяца: в «Доход» она пишется 1-м числом, и с неё начинается новый месяц. Траты до неё остаются в старом месяце, после — идут в новый. В день зарплаты в записи можно переключить «в бюджет: Декабрь ⇄ Январь»'],
   ['v17 · 25.12', 'Внизу «По дням»: сколько ушло за каждый день (расходы и крупные траты, без переводов), нажми на день — что именно; сверху среднее в день за месяц'],
   ['v16 · 25.12', 'Нажми «Ожидаемые» — видно, что осталось оплатить: по каждому обязательному платежу план, оплачено и остаток'],
   ['v15 · 25.12', 'Под Freedom Deposit серым — остаток без денег целей (Роды, Запас). Перевод в цель с депозита не уменьшает его реальный остаток'],

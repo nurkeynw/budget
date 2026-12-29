@@ -11,7 +11,8 @@
  * Имена функций и констант с префиксом app/APP_, чтобы не пересекаться с другими скриптами (onEdit сертификатов и т.д.).
  */
 
-const APP_BUDGET = 'Бюджет 2026';
+const APP_BUDGET = 'Бюджет 2026';     // первый лист бюджета; старые записи «Журнала» без года — отсюда
+const APP_BUDGET_PREFIX = 'Бюджет ';  // листы по годам: «Бюджет 2026», «Бюджет 2027», … (месяц ищется по ключу *.MM.yyyy)
 const APP_INCOME = 'Доход';
 const APP_SAVINGS = 'Накопления';
 const APP_GOAL_ACCOUNT = 'Freedom Deposit';   // где физически лежат деньги целей
@@ -77,7 +78,7 @@ function app_getState() {
   const now = new Date();
   const split = app_salaryStart_(ss);
   const month = app_month_(ss, now, -1, split);
-  const bud = ss.getSheetByName(APP_BUDGET);
+  const bud = month.bud;
 
   // категории 01–11
   const catNames = bud.getRange(APP_CATEGORY_ROWS[0], 1, APP_CATEGORY_ROWS[1] - APP_CATEGORY_ROWS[0] + 1, 1).getValues();
@@ -219,29 +220,29 @@ function app_apply_(ss, op) {
   } else if (fk === 'acc' && tk === 'cat') {
     kind = 'расход';
     const month = app_opMonth_(ss, d, op);
-    const bud = ss.getSheetByName(APP_BUDGET);
+    const bud = month.bud;
     if (!op.tag) throw new Error('Выбери тег');
     if (Number(tv.slice(0, 2)) <= 4) {
       const r = app_obligRow_(bud, op.tag);
       app_addCell_(bud.getRange(r, month.realCol), amount);
-      target = 'obl|' + month.label + '|' + op.tag;
+      target = 'obl|' + month.ref + '|' + op.tag;
     } else {
       app_addToBlock_(bud, month, 0, op.tag, amount);
-      target = 'block|' + month.label + '|0|' + op.tag;
+      target = 'block|' + month.ref + '|0|' + op.tag;
     }
   } else if (fk === 'acc' && tk === 'exp') {
     kind = 'расход';
     if (!op.tag) throw new Error('Выбери платёж');
     const month = app_opMonth_(ss, d, op);
-    const bud = ss.getSheetByName(APP_BUDGET);
+    const bud = month.bud;
     app_addCell_(bud.getRange(app_obligRow_(bud, op.tag), month.realCol), amount);
-    target = 'obl|' + month.label + '|' + op.tag;
+    target = 'obl|' + month.ref + '|' + op.tag;
   } else if (fk === 'acc' && tk === 'block') {
     kind = 'расход';
     if (!op.tag) throw new Error('Выбери тег');
     const month = app_opMonth_(ss, d, op);
-    app_addToBlock_(ss.getSheetByName(APP_BUDGET), month, Number(tv), op.tag, amount);
-    target = 'block|' + month.label + '|' + tv + '|' + op.tag;
+    app_addToBlock_(month.bud, month, Number(tv), op.tag, amount);
+    target = 'block|' + month.ref + '|' + tv + '|' + op.tag;
   } else if (fk === 'acc' && tk === 'goal') {
     kind = 'в накопления';
     app_insertTop_(ss.getSheetByName(APP_SAVINGS), 3, 2, [dateTxt, amount, tv.toLowerCase(), comment]);
@@ -267,23 +268,20 @@ function app_revert_(ss, row) {
   } else if (t[0] === 'sav') {
     app_deleteMatch_(ss.getSheetByName(APP_SAVINGS), 3, 2, t.slice(1));
   } else if (t[0] === 'obl') {
-    const bud = ss.getSheetByName(APP_BUDGET);
-    const month = app_monthByLabel_(bud, t[1]);
+    const month = app_monthByLabel_(ss, t[1]), bud = month.bud;
     app_addCell_(bud.getRange(app_obligRow_(bud, t[2]), month.realCol), -amount);
   } else if (t[0] === 'big') {
     // big|дата|что|месяц|тег|e;f;g[|done|что|дата|e]
     const sh = ss.getSheetByName(APP_BIG);
     sh.deleteRow(app_bigFind_(sh, t[2], t[1], false));
-    const bud = ss.getSheetByName(APP_BUDGET);
-    const month = app_monthByLabel_(bud, t[3]);
+    const month = app_monthByLabel_(ss, t[3]), bud = month.bud;
     t[5].split(';').map(Number).forEach((p, i) => { if (p > 0) app_addToBlock_(bud, month, i, t[4], -p); });
     if (t[6] === 'done') {
       try { const r = app_bigFind_(sh, t[7], t[8], true); sh.getRange(r, 5).setValue(app_num_(sh.getRange(r, 5).getValue()) + Number(t[9])); }
       catch (e) { /* план был закрыт целиком — восстановить его не пытаемся, добавь заново */ }
     }
   } else if (t[0] === 'block') {
-    const bud = ss.getSheetByName(APP_BUDGET);
-    const month = app_monthByLabel_(bud, t[1]);
+    const month = app_monthByLabel_(ss, t[1]), bud = month.bud;
     app_addToBlock_(bud, month, Number(t[2]), t.slice(3).join('|'), -amount);
   }
 }
@@ -412,44 +410,71 @@ function app_budgetKey_(ss, d, pos, split) {
 
 /** Месяц для траты: op.month ('*.MM.yyyy', выбран вручную) → месяц старой записи при откате → по зарплате. */
 function app_opMonth_(ss, d, op) {
-  const bud = ss.getSheetByName(APP_BUDGET);
-  if (op.monthLabel) return app_monthByLabel_(bud, op.monthLabel);
-  if (/^\*\.\d\d\.\d{4}$/.test(String(op.month || ''))) return app_monthByKey_(bud, String(op.month));
+  if (op.monthLabel) return app_monthByLabel_(ss, op.monthLabel);
+  if (/^\*\.\d\d\.\d{4}$/.test(String(op.month || ''))) return app_monthByKey_(ss, String(op.month));
   return app_month_(ss, d, op._pos === undefined ? -1 : op._pos);
 }
 
-/** Если месяца ещё нет в «Бюджет 2026» и он следующий за самым свежим — добавить его (как «＋ месяц»). */
-function app_ensureMonth_(ss, key) {
-  const bud = ss.getSheetByName(APP_BUDGET);
-  const row = bud.getRange(3, 1, 1, bud.getLastColumn()).getValues()[0];
-  if (row.some(v => String(v).trim() === key)) return;
-  const top = String(bud.getRange('D3').getValue()).trim();
-  if (app_nextKey_(top.slice(2)) !== key) throw new Error('В «Бюджет 2026» нет месяца ' + key);
-  app_newMonth_(ss);
+/* ---------- листы бюджета по годам ----------
+ * Каждый год — свой лист «Бюджет ГГГГ» (новый месяц в нём первым блоком слева, как раньше).
+ * Месяц ищется по ключу «*.MM.yyyy» в строке 3: сначала на листе своего года, потом на остальных,
+ * так что неважно, на каком листе он стоит (январь 2027, созданный ещё на «Бюджет 2026», тоже найдётся). */
+
+/** Листы бюджета, самый новый год первым. */
+function app_budSheets_(ss) {
+  return ss.getSheets().map(sh => ({ sh, m: /^Бюджет (\d{4})$/.exec(sh.getName()) })).filter(x => x.m)
+    .sort((a, b) => Number(b.m[1]) - Number(a.m[1])).map(x => x.sh);
 }
 
-function app_monthByKey_(bud, key) {
-  const row = bud.getRange(3, 1, 1, bud.getLastColumn()).getValues()[0];
-  const c = row.findIndex(v => String(v).trim() === key);
-  if (c < 0) throw new Error('В «Бюджет 2026» нет месяца ' + key + ' — сначала добавь блок месяца');
-  return { key, realCol: c + 1, tagCol: c, label: String(row[c - 1]).trim() };
+function app_row3_(bud) { return bud.getRange(3, 1, 1, bud.getLastColumn()).getValues()[0].map(v => String(v).trim()); }
+
+/** Месяц на листе bud по колонке «Реальное» (c — 0-based индекс в строке 3). */
+function app_monthAt_(bud, row, c) {
+  const label = row[c - 1], year = bud.getName().slice(APP_BUDGET_PREFIX.length);
+  return { bud, key: row[c], realCol: c + 1, tagCol: c, label, ref: label + ' ' + year };
 }
 
-/** Колонки месяца в «Бюджет 2026»: строка 3 содержит ключ «*.MM.YYYY» над «Реальное». */
+function app_monthByKey_(ss, key) {
+  const own = ss.getSheetByName(APP_BUDGET_PREFIX + key.slice(-4));
+  const list = (own ? [own] : []).concat(app_budSheets_(ss).filter(sh => sh !== own));
+  for (const bud of list) {
+    const row = app_row3_(bud), c = row.indexOf(key);
+    if (c > 0) return app_monthAt_(bud, row, c);
+  }
+  throw new Error('В бюджете нет месяца ' + key + ' — сначала добавь блок месяца');
+}
+
+/** Колонки месяца: строка 3 содержит ключ «*.MM.YYYY» над «Реальное». */
 function app_month_(ss, d, pos, split) {
-  const bud = ss.getSheetByName(APP_BUDGET);
-  const key = app_budgetKey_(ss, d, pos === undefined ? -1 : pos, split);
-  const row = bud.getRange(3, 1, 1, bud.getLastColumn()).getValues()[0];
-  const c = row.findIndex(v => String(v).trim() === key);
-  if (c < 0) throw new Error('В «Бюджет 2026» нет месяца ' + key + ' — сначала добавь блок месяца');
-  return { key, realCol: c + 1, tagCol: c, label: String(row[c - 1]).trim() };
+  return app_monthByKey_(ss, app_budgetKey_(ss, d, pos === undefined ? -1 : pos, split));
 }
 
-function app_monthByLabel_(bud, label) {
-  const row = bud.getRange(3, 1, 1, bud.getLastColumn()).getValues()[0];
-  const c = row.findIndex(v => String(v).trim() === label);
-  if (c < 0) throw new Error('Месяц не найден: ' + label);
-  return { realCol: c + 2, tagCol: c + 1, label };
+/** Месяц по записи «Журнала»: «Январь 2027» (лист «Бюджет 2027») или старое «Декабрь» без года (лист «Бюджет 2026»). */
+function app_monthByLabel_(ss, ref) {
+  const m = /^(.*\S)\s+(\d{4})$/.exec(String(ref).trim());
+  const label = m ? m[1] : String(ref).trim();
+  const first = ss.getSheetByName(m ? APP_BUDGET_PREFIX + m[2] : APP_BUDGET);
+  const list = (first ? [first] : []).concat(app_budSheets_(ss).filter(sh => sh !== first));
+  for (const bud of list) {
+    const row = app_row3_(bud), c = row.indexOf(label);
+    if (c >= 0 && /^\*\.\d\d\.\d{4}$/.test(row[c + 1])) return app_monthAt_(bud, row, c + 1);
+  }
+  throw new Error('Месяц не найден: ' + ref);
+}
+
+/** Самый свежий месяц: первый блок (C:D) самого нового листа. */
+function app_latest_(ss) {
+  const bud = app_budSheets_(ss)[0];
+  const key = String(bud.getRange('D3').getValue()).trim();
+  if (!/^\*\.\d\d\.\d{4}$/.test(key)) throw new Error('В «' + bud.getName() + '»!D3 нет ключа месяца, жду вид *.ММ.ГГГГ');
+  return { bud, key };
+}
+
+/** Если месяца ещё нет и он следующий за самым свежим — добавить его (как «＋ месяц»). */
+function app_ensureMonth_(ss, key) {
+  try { app_monthByKey_(ss, key); return; } catch (e) {}
+  if (app_nextKey_(app_latest_(ss).key.slice(2)) !== key) throw new Error('В бюджете нет месяца ' + key);
+  app_newMonth_(ss);
 }
 
 /** Блоки месяца: заголовок в колонке тега, строки до первой формулы-суммы в колонке «Реальное». */
@@ -588,21 +613,24 @@ function app_recent_(ss, n) {
   return j.getRange(2, 1, Math.min(n, j.getLastRow() - 1), 10).getValues()
     .map(r => { const t = String(r[9]).split('|');
       return { id: String(r[0]), date: String(r[1]), kind: r[2], from: r[3], to: r[4], tag: r[5], amount: app_num_(r[6]), comment: r[7],
-        mon: t[0] === 'obl' || t[0] === 'block' ? t[1] : '' }; });   // в какой месяц бюджета записана трата
+        mon: t[0] === 'obl' || t[0] === 'block' ? String(t[1]).replace(/ \d{4}$/, '') : '' }; });   // в какой месяц бюджета записана трата
 }
 
-/* ---------- вкладка «Бюджет»: месяц целиком из «Бюджет 2026» ---------- */
+/* ---------- вкладка «Бюджет»: месяц целиком из листа «Бюджет ГГГГ» ---------- */
 
-/** Список месяцев (как стоят на листе, слева направо) и данные выбранного (по умолчанию — текущего). */
+/** Список месяцев (новый лист первым, на листе слева направо) и данные выбранного (по умолчанию — текущего). */
 function app_getBudget(label) {
   const ss = SpreadsheetApp.getActive();
-  const bud = ss.getSheetByName(APP_BUDGET);
-  const row3 = bud.getRange(3, 1, 1, bud.getLastColumn()).getValues()[0];
   const months = [];
-  row3.forEach((v, i) => { if (/^\*\.\d\d\.\d{4}$/.test(String(v).trim())) months.push({ label: String(row3[i - 1]).trim(), key: String(v).trim(), realCol: i + 1 }); });
+  app_budSheets_(ss).forEach(sh => {
+    const row3 = app_row3_(sh);
+    row3.forEach((v, i) => { if (i > 0 && /^\*\.\d\d\.\d{4}$/.test(v)) months.push(app_monthAt_(sh, row3, i)); });
+  });
+  // одинаковое название месяца в разных годах (Апрель 2026 и Апрель 2027) — с годом
+  months.forEach(x => { x.name = months.filter(y => y.label === x.label).length > 1 ? x.ref : x.label; });
   const curKey = app_budgetKey_(ss, new Date(), -1);
-  const m = months.find(x => x.label === label) || months.find(x => x.key === curKey) || months[0];
-  const month = { key: m.key, realCol: m.realCol, tagCol: m.realCol - 1, label: m.label };
+  const m = months.find(x => x.name === label) || months.find(x => x.key === curKey) || months[0];
+  const month = m, bud = m.bud;
   const col = (r1, r2, c) => bud.getRange(r1, c, r2 - r1 + 1, 1).getValues().map(r => r[0]);
 
   const names = col(4, 11, 1).map(String);
@@ -652,7 +680,7 @@ function app_getBudget(label) {
   })() : null;
 
   return {
-    months: months.map(x => x.label), month: m.label, isCurrent: isCur,
+    months: months.map(x => x.name), month: m.name, isCurrent: isCur,
     top, came, oblig, oblMax, cats, blocks, avail, spentMonth, left, planned,
     leftAfterPlan: left - planned, perDay: daysLeft ? (left - planned) / daysLeft : null, daysLeft, big,
   };
@@ -672,7 +700,8 @@ function app_backup_(sh, why) {
   } catch (e) { throw new Error('Не удалось сделать бэкап: ' + e.message); }
 }
 
-/** Добавить следующий месяц первым блоком слева (C:E), как делаешь руками: копия текущего, траты очищены. */
+/** Добавить следующий месяц первым блоком слева (C:E), как делаешь руками: копия текущего, траты очищены.
+ *  Январь нового года открывает новый лист «Бюджет ГГГГ». */
 function app_newMonth() {
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
@@ -684,34 +713,60 @@ function app_newMonth() {
 }
 
 function app_newMonth_(ss) {
-  {
-    const bud = ss.getSheetByName(APP_BUDGET);
-    const key = String(bud.getRange('D3').getValue()).trim();          // самый свежий месяц стоит первым (C:D)
-    const mm = /^\*\.(\d\d)\.(\d{4})$/.exec(key);
-    if (!mm) throw new Error('В D3 нет ключа месяца, жду вид *.ММ.ГГГГ');
-    let m = Number(mm[1]) + 1, y = Number(mm[2]);
-    if (m > 12) { m = 1; y++; }
-    const newKey = '*.' + String(m).padStart(2, '0') + '.' + y;
-    app_backup_(bud, 'перед ' + APP_MONTHS[m - 1]);
+  const latest = app_latest_(ss);                                       // самый свежий месяц стоит первым (C:D)
+  let bud = latest.bud;
+  const mm = /^\*\.(\d\d)\.(\d{4})$/.exec(latest.key);
+  let m = Number(mm[1]) + 1, y = Number(mm[2]);
+  if (m > 12) { m = 1; y++; }
+  const newKey = '*.' + String(m).padStart(2, '0') + '.' + y, label = APP_MONTHS[m - 1];
+  const sheetYear = Number(bud.getName().slice(APP_BUDGET_PREFIX.length));
 
+  if (y > sheetYear && !ss.getSheetByName(APP_BUDGET_PREFIX + y)) {
+    // новый год — новый лист «Бюджет ГГГГ»: копия прошлого листа, остаётся только первый блок месяца (C:E)
+    const prev = bud;
+    bud = ss.insertSheet(APP_BUDGET_PREFIX + y, prev.getIndex() - 1, { template: prev });
+    if (bud.getMaxColumns() > 5) bud.deleteColumns(6, bud.getMaxColumns() - 5);
+    bud.getRange('A3').setValue(y);
+    // «Остаток» с прошлого месяца — с прошлого листа
+    bud.getRange('D11').setFormula("='" + prev.getName() + "'!D25");
+  } else {
+    app_backup_(bud, 'перед ' + label);
     const rows = bud.getMaxRows();
     bud.insertColumnsBefore(3, 3);
     const src = bud.getRange(1, 6, rows, 3), dst = bud.getRange(1, 3, rows, 3);
     src.copyTo(dst, SpreadsheetApp.CopyPasteType.PASTE_NORMAL, false);
     src.copyTo(dst, SpreadsheetApp.CopyPasteType.PASTE_COLUMN_WIDTHS, false);
-    bud.getRange('C3').setValue(APP_MONTHS[m - 1]);
-    bud.getRange('D3').setNumberFormat('@').setValue(newKey);
-
-    const month = { key: newKey, realCol: 4, tagCol: 3, label: APP_MONTHS[m - 1] };
-    // траты месяца — очистить (формулы-суммы не трогаем)
-    app_blocks_(bud, month).forEach(b => bud.getRange(b.first, 3, b.last - b.first + 1, 2).clearContent());
-    const real = bud.getRange(APP_OBLIG_ROWS[0], 4, APP_OBLIG_ROWS[1] - APP_OBLIG_ROWS[0] + 1, 1);
-    const f = real.getFormulas();
-    real.setValues(f.map(r => [r[0] ? r[0] : '']));
-    // в «Сводке» показать новый месяц, если там выбор месяца текстом
-    try { ss.getSheetByName(APP_SUMMARY).getRange('C2').setValue(APP_MONTHS[m - 1]); } catch (e) {}
-    return APP_MONTHS[m - 1] + ' ' + y;
+    // абсолютные ссылки на свои колонки ($F — теги, $G$3 — ключ) при копировании не сдвигаются: перевести на C/D,
+    // иначе категории 05–11 нового месяца считаются по тегам прошлого, а ипотека — по его ключу
+    const fr = bud.getRange(1, 3, rows, 2), fs = fr.getFormulas();
+    let changed = false;
+    const fixed = fs.map(r => r.map(f => {
+      if (!f) return f;
+      const g = f.replace(/(^|[^A-Za-z0-9_'!$])\$([FG])(\$?\d+)/g, (x, p, c, n) => p + '$' + (c === 'F' ? 'C' : 'D') + n);
+      if (g !== f) changed = true;
+      return g;
+    }));
+    if (changed) fs.forEach((r, i) => r.forEach((f, k) => { if (f && fixed[i][k] !== f) bud.getRange(i + 1, 3 + k).setFormula(fixed[i][k]); }));
   }
+  bud.getRange('C3').setValue(label);
+  bud.getRange('D3').setNumberFormat('@').setValue(newKey);
+
+  const month = { bud, key: newKey, realCol: 4, tagCol: 3, label };
+  // траты месяца — очистить (формулы-суммы не трогаем)
+  app_blocks_(bud, month).forEach(b => bud.getRange(b.first, 3, b.last - b.first + 1, 2).clearContent());
+  const real = bud.getRange(APP_OBLIG_ROWS[0], 4, APP_OBLIG_ROWS[1] - APP_OBLIG_ROWS[0] + 1, 1);
+  const f = real.getFormulas();
+  real.setValues(f.map(r => [r[0] ? r[0] : '']));
+  // в «Сводке» показать новый месяц, если там выбор месяца текстом
+  // в C2 строгий список месяцев: если нового месяца в списке нет, не пишем — иначе ошибка проверки данных
+  // всплывает позже (при сбросе изменений) и обрывает всю запись, хотя месяц уже создан (так было 29.12)
+  try {
+    const c2 = ss.getSheetByName(APP_SUMMARY).getRange('C2');
+    const dv = c2.getDataValidation();
+    const list = dv && dv.getCriteriaType() === SpreadsheetApp.DataValidationCriteria.VALUE_IN_LIST ? dv.getCriteriaValues()[0] : null;
+    if (!list || list.indexOf(label) >= 0) { c2.setValue(label); SpreadsheetApp.flush(); }
+  } catch (e) {}
+  return label + ' ' + y;
 }
 
 /* ---------- крупные траты ---------- */
@@ -754,9 +809,9 @@ function app_bigSave(o) {
     let target = 'big|' + dTxt + '|' + what;
     if (!o.plan) {
       const month = app_month_(ss, d);
-      const bud = ss.getSheetByName(APP_BUDGET);
+      const bud = month.bud;
       parts.forEach((p, i) => { if (p > 0) app_addToBlock_(bud, month, i, o.tag, p); });
-      target += '|' + month.label + '|' + o.tag + '|' + parts.join(';');
+      target += '|' + month.ref + '|' + o.tag + '|' + parts.join(';');
       if (o.doneOf) target += '|done|' + o.doneOf.what + '|' + o.doneOf.date + '|' + parts[0];
       const j = app_journal_(ss);
       j.insertRowBefore(2);
